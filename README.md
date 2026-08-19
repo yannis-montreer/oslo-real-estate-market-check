@@ -45,28 +45,29 @@ python cli.py evaluate --price 4500000 --sqm 52 --bydel "Grünerløkka" \
 Bydel: Grünerløkka
 Prix/m² médian du quartier: 108 128 NOK (données 2026-04)
 Prix/m² de l'appartement: 86 538 NOK
-Référence ajustée (ascenseur +3%, balcon +4%): 115 697 NOK
+Référence ajustée (taille 52m² +5%, ascenseur +3%, balcon +4%): 120 632 NOK
 
-Verdict: EN-DESSOUS DU marché ajusté, d'environ -25%
+Verdict: EN-DESSOUS DU marché ajusté, d'environ -28%
 (comparaison brute au quartier seul: -20%)
 ⚠ Estimation grossière, ±10-15%. Ne remplace pas une évaluation professionnelle.
 ```
 
-Tous les flags qualitatifs sont optionnels :
+Le terme "taille 52m² +5%" est calculé automatiquement (voir plus bas) : les
+flags qualitatifs, eux, restent tous optionnels :
 
 ```bash
 python cli.py evaluate --price 4500000 --sqm 52 --bydel "Grünerløkka"
 ```
 
-Sans eux, l'outil compare simplement au prix médian brut du quartier et le
-signale dans la sortie ("estimation basée sur le prix/m² du quartier seul").
+Sans eux, l'outil compare au prix médian du quartier ajusté par la seule
+taille et le signale dans la sortie ("aucun flag qualitatif fourni").
 
 Flags disponibles pour `evaluate` :
 
 | Flag | Type | Effet |
 |---|---|---|
 | `--price` (obligatoire) | NOK | Prix demandé |
-| `--sqm` (obligatoire) | m² | Superficie |
+| `--sqm` (obligatoire) | m² | Superficie — sert aussi à l'ajustement de taille automatique, voir ci-dessous |
 | `--bydel` (obligatoire) | texte | Nom du bydel (insensible à la casse) |
 | `--floor` | entier | `0` = rez-de-chaussée → -3% sur la référence |
 | `--elevator` | yes/no | Ascenseur → +3% |
@@ -77,6 +78,21 @@ Flags disponibles pour `evaluate` :
 
 `*` = flags ajoutés au-delà des quatre nommés dans le spec initial — voir
 [Écarts par rapport au spec](#écarts-par-rapport-au-spec).
+
+**Ajustement de taille automatique (pas un flag, toujours actif).** Les
+petites surfaces se vendent plus cher au m² que les grandes, à peu près
+partout — l'outil corrige la référence en conséquence, sans qu'il y ait
+besoin de le demander puisque `--sqm` est déjà obligatoire :
+
+```
+ajustement = (size_reference_sqm / sqm) ** size_elasticity - 1
+```
+
+`size_reference_sqm: 65` (taille "neutre") et `size_elasticity: 0.20`
+(force de l'effet) sont dans `config.yaml`, réglables comme le reste — ce
+sont des valeurs de départ heuristiques, pas mesurées sur nos données (voir
+[Limites du modèle](#limites-du-modèle)). Mettre `size_elasticity: 0`
+désactive complètement cet ajustement.
 
 ### Projeter un bydel pour un achat sur plan
 
@@ -143,9 +159,18 @@ corriger une ligne à la main dans `data/bydel_prices.csv` (format simple :
 ## Limites du modèle
 
 - **C'est une heuristique, pas une régression.** Les pondérations
-  d'ajustement (`config.yaml`) sont des points de départ raisonnables, pas
-  des coefficients calibrés statistiquement. À corriger au fil de l'usage
-  réel — c'est explicitement l'esprit du projet.
+  d'ajustement (`config.yaml`), y compris la courbe de taille, sont des
+  points de départ raisonnables, pas des coefficients calibrés
+  statistiquement. À corriger au fil de l'usage réel — c'est explicitement
+  l'esprit du projet.
+- **Le bydel reste une zone large.** Un micro-secteur premium au sein d'un
+  grand bydel hétérogène (ex. Vinderen, quartier pavillonnaire cossu dans
+  Vestre Aker, qui va de Smestad à Holmenkollen) peut s'écarter fortement de
+  la médiane de tout le bydel — un écart de +60-80% dans ce cas n'indique pas
+  forcément que le prix est déraisonnable, juste que le référentiel "bydel"
+  est trop grossier pour cette adresse précise. Aucun ajustement dans
+  `config.yaml` ne corrige ce problème d'échelle ; seule une vraie
+  estimation locale (courtier, eiendomsverdi.no) le peut.
 - **Les séries par bydel sont trimestrielles, pas mensuelles.** Nordvikbolig
   publie un point tous les ~3 mois par bydel (volume de ventes trop faible
   pour un indice mensuel fiable à cette échelle). Seule la moyenne Oslo
@@ -213,27 +238,37 @@ Détails complets, dates de récupération et notes d'extraction dans
 
 Écarts volontaires, documentés ici plutôt que silencieux :
 
-1. **Deux flags CLI ajoutés** (`--top-floor-view`, `--renovated`) : sans
+1. **Ajustement de taille automatique ajouté** (`adjustments.size_reference_sqm`
+   / `size_elasticity` dans `config.yaml`, voir
+   [Utilisation](#évaluer-un-appartement-existant)) : le spec ne le prévoyait
+   pas, ajouté suite à un usage réel où l'absence d'effet de taille rendait
+   la comparaison bydel-large encore plus trompeuse sur une petite surface.
+   Pas de flag CLI dédié : `--sqm` étant déjà obligatoire, l'ajustement est
+   systématique plutôt qu'optionnel — contrairement aux facteurs qualitatifs,
+   qui restent tous facultatifs comme demandé. Valeurs de départ
+   heuristiques, non calibrées (voir [Limites du modèle](#limites-du-modèle)
+   pour la piste SSB non retenue).
+2. **Deux flags CLI ajoutés** (`--top-floor-view`, `--renovated`) : sans
    eux, 2 des 6 règles de `config.yaml` (dernier étage+vue, rénové) ne
    seraient jamais atteignables depuis les quatre flags nommés dans le spec
    (`--floor` seul ne dit pas si c'est le dernier étage d'un immeuble, ni
    s'il y a une vue dégagée).
-2. **`scripts/data_access.py` ajouté**, hors de l'arborescence initiale :
+3. **`scripts/data_access.py` ajouté**, hors de l'arborescence initiale :
    chargement de `config.yaml`/`bydel_prices.csv` et résolution du nom de
    bydel, partagés par `evaluate.py`, `project_growth.py` et `cli.py`. Évite
    de dupliquer cette logique dans les deux scripts métier.
-3. **`data/ssb_oslo_index.csv` ajouté** : le spec demande d'utiliser l'API
+4. **`data/ssb_oslo_index.csv` ajouté** : le spec demande d'utiliser l'API
    SSB pour "calibrer la tendance macro Oslo globale" mais ne prévoit pas de
    fichier dédié dans l'arborescence. Un indice (base 2015) ne peut pas
    partager le schéma NOK/m² de `bydel_prices.csv` sans fabriquer un chiffre
    de prix non mesuré — stocké séparément plutôt que forcé dans le même
    fichier.
-4. **Seuil neutre de verdict** (`data.verdict_neutral_band_pct: 3` dans
+5. **Seuil neutre de verdict** (`data.verdict_neutral_band_pct: 3` dans
    `config.yaml`) : un écart de +0,1% affiché comme franchement "AU-DESSUS"
    du marché serait trompeur pour un outil qui revendique ±10-15% de marge
    d'erreur. En-dessous de ce seuil, le verdict est "ALIGNÉ SUR" plutôt que
    AU-DESSUS/EN-DESSOUS.
-5. **Granularité trimestrielle, pas mensuelle, au niveau bydel** — ce n'est
+6. **Granularité trimestrielle, pas mensuelle, au niveau bydel** — ce n'est
    pas un choix mais une contrainte de la source réelle (voir
    [Limites du modèle](#limites-du-modèle)). Le calcul de croissance est
    conçu pour rester correct malgré ça.
