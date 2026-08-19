@@ -87,6 +87,43 @@ def compute_adjustments(
     return applied
 
 
+def compute_size_adjustment(
+    adjustments_cfg: dict[str, Any], sqm: float
+) -> AppliedAdjustment | None:
+    """Effet de taille : les petites surfaces se vendent plus cher au m² que les
+    grandes, à peu près partout. Contrairement aux ajustements qualitatifs,
+    celui-ci n'a pas besoin de flag CLI dédié : --sqm est déjà obligatoire,
+    donc on le calcule systématiquement (voir README, "Écarts par rapport au
+    spec").
+
+    Courbe lisse plutôt que des paliers, pour éviter un effet de seuil
+    artificiel entre par ex. 49m² et 51m² :
+
+        ajustement = (size_reference_sqm / sqm) ** size_elasticity - 1
+
+    `size_reference_sqm` est la taille "neutre" (ajustement nul), et
+    `size_elasticity` contrôle la force de l'effet. Ce sont des valeurs de
+    départ heuristiques, PAS calibrées statistiquement sur nos données — on
+    n'a aucune donnée de taille dans data/bydel_prices.csv, juste un prix/m²
+    médian par bydel. SSB publie un vrai coefficient log(surface) empirique
+    (table 14737, "Modell for beregning av boligverdi") ventilé par
+    grunnkrets/type/âge, mais l'exploiter correctement demanderait une table
+    de correspondance grunnkrets→bydel et une lecture attentive de leur
+    modèle log-linéaire — plus de rigueur que ce que la V1 "grossière" vise.
+    Piste documentée pour une V2 plus poussée.
+
+    Retourne None si les clés de config sont absentes ou si l'élasticité est
+    nulle (façon de désactiver l'ajustement sans toucher au code : mettre
+    `size_elasticity: 0` dans config.yaml).
+    """
+    reference = adjustments_cfg.get("size_reference_sqm")
+    elasticity = adjustments_cfg.get("size_elasticity")
+    if not reference or not elasticity or sqm <= 0:
+        return None
+    pct = (reference / sqm) ** elasticity - 1
+    return AppliedAdjustment(f"taille {sqm:.0f}m²", pct)
+
+
 def _verdict_label(delta_pct: float, neutral_band_pct: float) -> str:
     if abs(delta_pct) <= neutral_band_pct:
         return "ALIGNÉ SUR"
@@ -119,7 +156,7 @@ def evaluate_apartment(
     price_per_sqm_input = price / sqm
     raw_delta_pct = (price_per_sqm_input - median_price) / median_price * 100
 
-    applied = compute_adjustments(
+    qualitative = compute_adjustments(
         config["adjustments"],
         elevator=elevator,
         balcony=balcony,
@@ -128,6 +165,8 @@ def evaluate_apartment(
         built_year=built_year,
         renovated=renovated,
     )
+    size_adjustment = compute_size_adjustment(config["adjustments"], sqm)
+    applied = ([size_adjustment] if size_adjustment is not None else []) + qualitative
     total_adjustment_pct = sum(a.pct for a in applied)
     adjusted_reference = median_price * (1 + total_adjustment_pct)
     adjusted_delta_pct = (price_per_sqm_input - adjusted_reference) / adjusted_reference * 100
@@ -142,10 +181,11 @@ def evaluate_apartment(
             f"'{bydel}' n'est pas découpé individuellement par la source de données. "
             f"La moyenne Oslo globale est utilisée comme proxy (voir data/bydel_prices_meta.json)."
         )
-    if not applied:
+    if not qualitative:
         warnings.append(
-            "Estimation basée sur le prix/m² du quartier seul, sans ajustement qualitatif "
-            "(aucun flag --floor/--elevator/--balcony/--built-year/--top-floor-view/--renovated fourni)."
+            "Aucun flag qualitatif fourni (--floor/--elevator/--balcony/--built-year/"
+            "--top-floor-view/--renovated) : seuls le prix/m² du quartier et l'ajustement "
+            "de taille automatique entrent dans la référence ci-dessous."
         )
 
     return EvaluationResult(

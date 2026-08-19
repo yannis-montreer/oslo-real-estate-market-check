@@ -11,6 +11,21 @@ adjustments:
   renovated_or_recent: 0.05  # renove ou construit apres 2015
   old_no_renovation: -0.05   # avant 1960, pas de renovation mentionnee
 
+  # Effet de taille : les petites surfaces se vendent plus cher au m2 que les
+  # grandes. Contrairement aux ajustements ci-dessus, pas besoin de flag CLI :
+  # --sqm est deja obligatoire, donc calcule automatiquement a chaque `evaluate`.
+  # Formule : (size_reference_sqm / sqm) ** size_elasticity - 1 (courbe lisse,
+  # pas de palier). Valeurs de depart heuristiques, PAS calibrees sur des
+  # donnees reelles (on n'a pas de serie prix x taille, juste un prix/m2
+  # median par bydel) - a corriger avec vos propres comparables. Mettre
+  # size_elasticity a 0 desactive cet ajustement sans toucher au code.
+  # Piste pour une version plus rigoureuse : SSB table 14737 ("Modell for
+  # beregning av boligverdi") publie un vrai coefficient log(surface) par
+  # grunnkrets/type/age - non utilise ici, demanderait une table de
+  # correspondance grunnkrets -> bydel, hors scope V1.
+  size_reference_sqm: 65      # taille "neutre" (ajustement nul)
+  size_elasticity: 0.20       # force de l'effet ; 0 = desactive
+
 on_plan:
   discount_default: -0.04     # decote fixe pour incertitude neuf/sur-plan (range discute: -3% a -5%)
   growth_rate_variance: 0.02  # +/- points de croissance annualisee pour les scenarios bas/haut

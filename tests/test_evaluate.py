@@ -8,7 +8,12 @@ import pytest
 
 import cli
 from scripts import data_access
-from scripts.evaluate import compute_adjustments, evaluate_apartment, format_evaluation
+from scripts.evaluate import (
+    compute_adjustments,
+    compute_size_adjustment,
+    evaluate_apartment,
+    format_evaluation,
+)
 
 
 @pytest.fixture
@@ -21,6 +26,12 @@ def config():
             "top_floor_view": 0.05,
             "renovated_or_recent": 0.05,
             "old_no_renovation": -0.05,
+            # égal au sqm utilisé dans la plupart des tests ci-dessous ->
+            # ajustement de taille nul par défaut, pour ne pas devoir recalculer
+            # toutes les assertions numériques existantes. Les tests dédiés à
+            # compute_size_adjustment() plus bas utilisent d'autres tailles.
+            "size_reference_sqm": 52,
+            "size_elasticity": 0.20,
         },
         "on_plan": {"discount_default": -0.04, "growth_rate_variance": 0.02},
         "data": {
@@ -109,20 +120,65 @@ def test_evaluate_nominal_all_factors(config, bydel_data):
 
 
 # --------------------------------------------------------------------------
-# evaluate_apartment - aucun facteur fourni -> fallback comparaison brute
+# evaluate_apartment - aucun facteur QUALITATIF fourni. L'ajustement de
+# taille, lui, est toujours calculé (--sqm est obligatoire) : voir plus bas
+# les tests dédiés à compute_size_adjustment(). Ici sqm=52=size_reference_sqm
+# du fixture -> son effet est nul, donc adjusted_reference == median_price
+# quand même, par construction du fixture (pas par hasard du code).
 # --------------------------------------------------------------------------
 
-def test_evaluate_no_factors_falls_back_to_raw_comparison(config, bydel_data):
+def test_evaluate_no_qualitative_factors_only_size_adjustment_applies(config, bydel_data):
     result = evaluate_apartment(
         price=90000 * 52, sqm=52, bydel="Grünerløkka", config=config, bydel_data=bydel_data
     )
-    assert result.applied_adjustments == []
-    assert result.adjusted_reference == result.median_price
+    assert [a.label for a in result.applied_adjustments] == ["taille 52m²"]
+    assert result.adjusted_reference == pytest.approx(result.median_price)
     assert result.adjusted_delta_pct == pytest.approx(result.raw_delta_pct)
-    assert any("sans ajustement qualitatif" in w for w in result.warnings)
+    assert any("Aucun flag qualitatif" in w for w in result.warnings)
 
     text = format_evaluation(result, config["data"]["precision_disclaimer"])
-    assert "Référence ajustée" not in text  # pas de ligne d'ajustement si rien n'a été appliqué
+    # la ligne "Référence ajustée" est désormais toujours affichée puisque
+    # l'ajustement de taille (même nul ici) fait partie de applied_adjustments
+    assert "Référence ajustée" in text
+    assert "taille 52m²" in text
+
+
+# --------------------------------------------------------------------------
+# compute_size_adjustment - courbe de taille
+# --------------------------------------------------------------------------
+
+def test_compute_size_adjustment_smaller_than_reference_is_positive(config):
+    adj = compute_size_adjustment(config["adjustments"], sqm=26)  # moitié de la référence (52)
+    assert adj is not None
+    assert adj.pct > 0
+
+
+def test_compute_size_adjustment_larger_than_reference_is_negative(config):
+    adj = compute_size_adjustment(config["adjustments"], sqm=104)  # double de la référence
+    assert adj is not None
+    assert adj.pct < 0
+
+
+def test_compute_size_adjustment_at_reference_is_zero(config):
+    adj = compute_size_adjustment(config["adjustments"], sqm=52)
+    assert adj.pct == pytest.approx(0.0)
+
+
+def test_compute_size_adjustment_monotonic_decreasing_in_sqm(config):
+    small = compute_size_adjustment(config["adjustments"], sqm=30)
+    mid = compute_size_adjustment(config["adjustments"], sqm=60)
+    large = compute_size_adjustment(config["adjustments"], sqm=100)
+    assert small.pct > mid.pct > large.pct
+
+
+def test_compute_size_adjustment_disabled_when_elasticity_zero(config):
+    cfg = dict(config["adjustments"])
+    cfg["size_elasticity"] = 0
+    assert compute_size_adjustment(cfg, sqm=30) is None
+
+
+def test_compute_size_adjustment_disabled_when_config_keys_missing():
+    assert compute_size_adjustment({}, sqm=30) is None
 
 
 # --------------------------------------------------------------------------
