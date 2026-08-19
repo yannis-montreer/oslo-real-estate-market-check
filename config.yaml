@@ -1,0 +1,81 @@
+# Configuration de oslo-market-check.
+# Tous les parametres ajustables du modele vivent ici, pas dans le code.
+# Les valeurs de depart sont des heuristiques a affiner avec l'usage reel
+# (voir README section "Limites du modele").
+
+adjustments:
+  elevator: 0.03            # ascenseur present dans un immeuble >3 etages
+  balcony: 0.04              # balcon present
+  ground_floor: -0.03        # rez-de-chaussee
+  top_floor_view: 0.05       # dernier etage avec vue degagee
+  renovated_or_recent: 0.05  # renove ou construit apres 2015
+  old_no_renovation: -0.05   # avant 1960, pas de renovation mentionnee
+
+on_plan:
+  discount_default: -0.04     # decote fixe pour incertitude neuf/sur-plan (range discute: -3% a -5%)
+  growth_rate_variance: 0.02  # +/- points de croissance annualisee pour les scenarios bas/haut
+
+data:
+  lookback_months_for_growth: 36
+  precision_disclaimer: "Estimation grossière, ±10-15%. Ne remplace pas une évaluation professionnelle."
+  verdict_neutral_band_pct: 3       # |ecart| < 3% -> verdict "ALIGNE" plutot que AU-DESSUS/EN-DESSOUS
+  min_reliable_growth_points: 3     # en dessous, avertissement "historique limite" sur `project`
+
+# Liste fixe des bydels d'Oslo couverts, avec le slug utilise sur
+# nordvikbolig.no/prisstatistikk/oslo-fylke/<slug>. `slug: null` = bydel non
+# decoupe individuellement par la source -> fallback documente dans
+# data/bydel_prices_meta.json (voir aussi README).
+bydels:
+  - name: "Frogner"
+    slug: "oslo-frogner"
+  - name: "St. Hanshaugen"
+    slug: "oslo-sthanshaugen"
+  - name: "Grünerløkka"
+    slug: "oslo-grunerlokka"
+  - name: "Sagene"
+    slug: "oslo-sagene"
+  - name: "Gamle Oslo"
+    slug: "oslo-gamle-oslo"
+  - name: "Nordre Aker"
+    slug: "oslo-nordre-aker"
+  - name: "Vestre Aker"
+    slug: "oslo-vestre-aker"
+  - name: "Ullern"
+    slug: "oslo-ullern"
+  - name: "Nordstrand"
+    slug: "oslo-nordstrand"
+  - name: "Søndre Nordstrand"
+    slug: "oslo-sondre-nordstrand"
+  - name: "Østensjø"
+    slug: "oslo-ostensjo"
+  - name: "Bjerke"
+    slug: "oslo-bjerke"
+  - name: "Grorud"
+    slug: "oslo-grorud"
+  - name: "Stovner"
+    slug: "oslo-stovner"
+  - name: "Alna"
+    slug: "oslo-alna"
+  - name: "Sentrum"
+    slug: null   # non couvert par Nordvikbolig -> fallback moyenne Oslo globale
+
+# Sources de donnees et parametres de requete pour scripts/fetch_data.py.
+sources:
+  nordvikbolig:
+    page_template: "https://www.nordvikbolig.no/prisstatistikk/oslo-fylke/{slug}"
+    oslo_citywide_slug: "oslo"       # utilise pour le fallback "Sentrum"
+    robots_txt: "https://www.nordvikbolig.no/robots.txt"
+    user_agent: "oslo-market-check-tool/1.0 (usage personnel)"
+    request_delay_seconds: 1.0       # pause polie entre requetes, pas de boucle agressive
+  krogsveen:
+    price_page: "https://www.krogsveen.no/prisstatistikk/oslo-monthly"
+    robots_txt: "https://www.krogsveen.no/robots.txt"
+    note: "Recoupement manuel uniquement en V1 - voir data/bydel_prices_meta.json"
+  ssb:
+    api_url: "https://data.ssb.no/api/v0/no/table/07221"
+    table_id: "07221"
+    region_code: "001"           # "Oslo med Baerum"
+    boligtype_code: "03"         # "Blokkleiligheter"
+    contents_code: "Boligindeks"
+    quarters_lookback: 14
+    user_agent: "oslo-market-check-tool/1.0 (usage personnel)"
