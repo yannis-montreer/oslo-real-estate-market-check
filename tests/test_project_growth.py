@@ -12,7 +12,11 @@ from scripts.project_growth import compute_growth_rate, format_projection, proje
 @pytest.fixture
 def config():
     return {
-        "on_plan": {"discount_default": -0.04, "growth_rate_variance": 0.02},
+        "on_plan": {
+            "new_build_premium": 0.10,
+            "off_plan_risk_discount": -0.04,
+            "growth_rate_variance": 0.02,
+        },
         "data": {
             "lookback_months_for_growth": 36,
             "precision_disclaimer": "Rough estimate, ±10-15%. Not a substitute for a professional valuation.",
@@ -106,7 +110,12 @@ def test_scenarios_are_monotonic(config, horizon_months):
     )
     low, central, high = result.scenarios
     assert low.label == "low" and central.label == "central" and high.label == "high"
-    assert low.price_per_sqm < central.price_per_sqm < high.price_per_sqm
+    assert low.resale_price_per_sqm < central.resale_price_per_sqm < high.resale_price_per_sqm
+    assert (
+        low.fair_off_plan_price_per_sqm
+        < central.fair_off_plan_price_per_sqm
+        < high.fair_off_plan_price_per_sqm
+    )
     assert low.annualized_rate < central.annualized_rate < high.annualized_rate
 
 
@@ -166,8 +175,11 @@ def test_horizon_counts_from_today_not_last_data_point(config):
     assert result.delivery_month == date(2026, 7, 1)
 
     central = next(s for s in result.scenarios if s.label == "central")
-    expected = 200_000.0 * (2 ** 0.5) ** (18 / 12) * (1 - 0.04)
-    assert central.price_per_sqm == pytest.approx(expected, rel=1e-4)
+    expected_resale = 200_000.0 * (2 ** 0.5) ** (18 / 12)
+    assert central.resale_price_per_sqm == pytest.approx(expected_resale, rel=1e-4)
+    assert central.fair_off_plan_price_per_sqm == pytest.approx(
+        expected_resale * 1.10 * 0.96, rel=1e-4
+    )
 
     text = format_projection(result, config["data"]["precision_disclaimer"])
     assert "months from today" in text
@@ -185,6 +197,39 @@ def test_horizon_with_fresh_data_has_no_age_note(config):
     assert result.extrapolation_months == 12
     text = format_projection(result, config["data"]["precision_disclaimer"])
     assert "total extrapolation" not in text
+
+
+# --------------------------------------------------------------------------
+# new-build premium: the data is resale, a fair off-plan price sits above it
+# --------------------------------------------------------------------------
+
+def test_fair_off_plan_price_applies_premium_and_risk_discount(config):
+    bydel_data = {"Bjerke": DOUBLING_24M}
+    result = project_apartment(
+        bydel="Bjerke", horizon_months=12, config=config, bydel_data=bydel_data,
+        today=date(2025, 1, 1),
+    )
+    for s in result.scenarios:
+        assert s.fair_off_plan_price_per_sqm == pytest.approx(s.resale_price_per_sqm * 1.10 * 0.96)
+        assert s.fair_off_plan_price_per_sqm > s.resale_price_per_sqm  # net +5.6%
+
+    text = format_projection(result, config["data"]["precision_disclaimer"])
+    assert "resale" in text and "fair off-plan" in text
+    assert "New-build premium: +10%" in text
+    assert "net +5.6% over resale" in text
+
+
+def test_legacy_discount_default_still_read_as_risk_discount(config):
+    config["on_plan"] = {"discount_default": -0.05, "growth_rate_variance": 0.02}
+    bydel_data = {"Bjerke": DOUBLING_24M}
+    result = project_apartment(
+        bydel="Bjerke", horizon_months=12, config=config, bydel_data=bydel_data,
+        today=date(2025, 1, 1),
+    )
+    assert result.new_build_premium == 0.0
+    assert result.off_plan_risk_discount == -0.05
+    s = result.scenarios[1]
+    assert s.fair_off_plan_price_per_sqm == pytest.approx(s.resale_price_per_sqm * 0.95)
 
 
 def test_project_apartment_rejects_non_positive_horizon(config):

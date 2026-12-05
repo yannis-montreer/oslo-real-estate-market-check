@@ -15,20 +15,31 @@ adjustments:
   # adjustments above, no CLI flag is needed: --sqm is already required, so it
   # is computed automatically on every `evaluate`.
   # Formula: (size_reference_sqm / sqm) ** size_elasticity - 1 (smooth curve,
-  # no steps). Heuristic starting values, NOT calibrated on real data (we have
-  # no price x size series, only an average price/m2 per bydel) - correct them
-  # with your own comparables. Setting size_elasticity to 0 disables this
-  # adjustment without touching the code.
+  # no steps). The neutral size is set PER BYDEL in the `bydels` list below
+  # (typical size of the apartments sold there); the value here is only the
+  # fallback for a bydel without one. The elasticity is a heuristic starting
+  # value, NOT calibrated on real data (we have no price x size series) -
+  # correct it with your own comparables. Setting size_elasticity to 0
+  # disables this adjustment without touching the code.
   # Lead for a more rigorous version: SSB table 14737 ("Modell for beregning
   # av boligverdi") publishes a real log(area) coefficient by
   # grunnkrets/type/age - not used here, it would need a grunnkrets -> bydel
   # mapping table, out of scope for V1.
-  size_reference_sqm: 65      # "neutral" size (zero adjustment)
+  size_reference_sqm: 65      # fallback "neutral" size (zero adjustment), ~Oslo-wide average
   size_elasticity: 0.20       # strength of the effect; 0 = disabled
 
 on_plan:
-  discount_default: -0.04     # flat discount for new-build/off-plan uncertainty (range discussed: -3% to -5%)
-  growth_rate_variance: 0.02  # +/- points of annualised growth for the low/high scenarios
+  # All price data in this tool covers RESALE homes. New builds usually sell
+  # at a premium per m2 over comparable resale homes, so `project` turns the
+  # projected resale price into a fair off-plan price:
+  #   fair off-plan = resale x (1 + new_build_premium) x (1 + off_plan_risk_discount)
+  # new_build_premium: heuristic. SSB's last published comparison (detached
+  # houses, not apartments) put Oslo new builds ~10-13% above resale in
+  # 2017-2018 and almost level in 2019 - the gap moves with the market.
+  # Replace it with current figures for comparable new projects if you have them.
+  new_build_premium: 0.10
+  off_plan_risk_discount: -0.04   # what to ask for waiting until delivery without inspecting the home (range discussed: -3% to -5%)
+  growth_rate_variance: 0.02      # +/- points of annualised growth for the low/high scenarios
 
 data:
   lookback_months_for_growth: 36
@@ -42,39 +53,61 @@ data:
 # nordvikbolig.no/prisstatistikk/oslo-fylke/<slug>. `slug: null` = bydel not
 # broken out individually by the source -> fallback documented in
 # data/bydel_prices_meta.json (see also README).
+#
+# size_reference_sqm = average size of the apartments (blokkleilighet) sold in
+# the bydel, 2023-2025, weighted by number of sales. Source: Oslo kommune
+# statistikkbank, table BOL018 ("Gjennomsnittlig kvadratmeterpris og antall
+# kvadratmeter for omsatte boliger"), fetched 2026-12-06. Sentrum uses the
+# Oslo-wide figure because its PRICE reference is the Oslo-wide average too.
 bydels:
   - name: "Frogner"
     slug: "oslo-frogner"
+    size_reference_sqm: 71.9
   - name: "St. Hanshaugen"
     slug: "oslo-sthanshaugen"
+    size_reference_sqm: 62.2
   - name: "Grünerløkka"
     slug: "oslo-grunerlokka"
+    size_reference_sqm: 58.0
   - name: "Sagene"
     slug: "oslo-sagene"
+    size_reference_sqm: 54.9
   - name: "Gamle Oslo"
     slug: "oslo-gamle-oslo"
+    size_reference_sqm: 60.2
   - name: "Nordre Aker"
     slug: "oslo-nordre-aker"
+    size_reference_sqm: 66.0
   - name: "Vestre Aker"
     slug: "oslo-vestre-aker"
+    size_reference_sqm: 85.3
   - name: "Ullern"
     slug: "oslo-ullern"
+    size_reference_sqm: 84.0
   - name: "Nordstrand"
     slug: "oslo-nordstrand"
+    size_reference_sqm: 71.4
   - name: "Søndre Nordstrand"
     slug: "oslo-sondre-nordstrand"
+    size_reference_sqm: 74.9
   - name: "Østensjø"
     slug: "oslo-ostensjo"
+    size_reference_sqm: 65.3
   - name: "Bjerke"
     slug: "oslo-bjerke"
+    size_reference_sqm: 63.9
   - name: "Grorud"
     slug: "oslo-grorud"
+    size_reference_sqm: 65.3
   - name: "Stovner"
     slug: "oslo-stovner"
+    size_reference_sqm: 75.9
   - name: "Alna"
     slug: "oslo-alna"
+    size_reference_sqm: 68.8
   - name: "Sentrum"
     slug: null   # not covered by Nordvikbolig -> Oslo-wide average fallback
+    size_reference_sqm: 64.7   # Oslo-wide figure, matches the Oslo-wide price fallback
 
 # Data sources and request parameters for scripts/fetch_data.py.
 sources:

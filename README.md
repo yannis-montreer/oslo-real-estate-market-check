@@ -29,7 +29,7 @@ Check that everything works:
 pytest
 ```
 
-46 tests, all green at the time of delivery.
+51 tests, all green at the time of delivery.
 
 ## Usage
 
@@ -44,9 +44,9 @@ python cli.py evaluate --price 4500000 --sqm 52 --bydel "Grünerløkka" \
 Bydel: Grünerløkka
 Neighbourhood average price/m²: 106 786 NOK (average of 4 points, 2025-07 → 2026-04)
 Apartment price/m²: 86 538 NOK
-Adjusted reference (size 52m² +5%, elevator +3%, balcony +4%): 119 135 NOK
+Adjusted reference (size 52m² vs typical 58m² +2%, elevator +3%, balcony +4%): 116 619 NOK
 
-Verdict: BELOW the adjusted market, by about -27%
+Verdict: BELOW the adjusted market, by about -26%
 (raw comparison with the neighbourhood alone: -19%)
 ⚠ Stale data: the most recent point (2026-04) is 8 months old. The market may have moved since — run scripts/fetch_data.py if newer data has been published.
 ⚠ Rough estimate, ±10-15%. Not a substitute for a professional valuation.
@@ -64,7 +64,7 @@ months old, a "Stale data" warning is shown.
 publishes an *average* price/m² ("snitt"). An average is pulled up by a few
 very expensive sales — keep that in mind in Frogner or Vestre Aker.
 
-The "size 52m² +5%" term is computed automatically (see below); the
+The "size 52m² vs typical 58m² +2%" term is computed automatically (see below); the
 qualitative flags all remain optional:
 
 ```bash
@@ -101,11 +101,19 @@ required:
 adjustment = (size_reference_sqm / sqm) ** size_elasticity - 1
 ```
 
-`size_reference_sqm: 65` ("neutral" size) and `size_elasticity: 0.20`
-(strength of the effect) live in `config.yaml`, tunable like everything
-else — they are heuristic starting values, not measured on our data (see
-[Model limitations](#model-limitations)). Setting `size_elasticity: 0`
-disables this adjustment completely.
+The neutral size (`size_reference_sqm`) is **set per bydel** in
+`config.yaml`: it is the average size of the apartments sold in that bydel
+in 2023–2025, from Oslo kommune's statistics bank (table BOL018). This
+matters because a bydel's average price/m² already reflects its own mix of
+unit sizes — flats sold in Sagene average 55 m², in Vestre Aker 85 m². The
+same 52 m² flat is about typical in Sagene (+1%) but small for Vestre Aker
+(+10%). Sentrum uses the Oslo-wide figure (64.7 m²), because its price
+reference is the Oslo-wide average too. `adjustments.size_reference_sqm: 65`
+is only the fallback for a bydel without its own value.
+
+`size_elasticity: 0.20` (strength of the effect) is a heuristic starting
+value, not measured on our data (see [Model limitations](#model-limitations)).
+Setting `size_elasticity: 0` disables this adjustment completely.
 
 ### Project a bydel for an off-plan purchase
 
@@ -119,12 +127,13 @@ Annualised trend (regression on 12 points, 33 months): 3.6%/yr (±1.1 pt)
 Latest data: 2026-04 (trend value 86 645 NOK/m², observed 84 838 NOK/m²)
 Horizon: 20 months from today → delivery ~2028-08
   (latest data is 8 months old: total extrapolation of 28 months)
-Off-plan discount: -4%
+New-build premium: +10%, off-plan risk discount: -4% (net +5.6% over resale)
 
-Projected average price/m² at delivery:
-  Low scenario (1.6%/yr)           86 272 NOK/m²
-  Central scenario (3.6%/yr)       90 287 NOK/m²
-  High scenario (5.6%/yr)          94 408 NOK/m²
+Average price/m² at delivery (NOK)    resale  fair off-plan
+  Low scenario (1.6%/yr)              89 866         94 899
+  Central scenario (3.6%/yr)          94 049         99 316
+  High scenario (5.6%/yr)             98 341        103 848
+Compare a developer's asking price/m² with the 'fair off-plan' column; 'resale' is what a comparable existing home is expected to fetch.
 ⚠ Projection based on extrapolating the historical trend. Does not account for future interest rates or new local housing supply.
 ⚠ Rough estimate, ±10-15%. Not a substitute for a professional valuation.
 
@@ -138,6 +147,23 @@ the estimated rate: if it exceeds the low/high spread
 (`growth_rate_variance`), the scenarios understate the uncertainty. The
 projection starts from the trend line's value at the latest point (not the
 raw, noisy latest point).
+
+**Resale vs fair off-plan price.** All the price data (Nordvikbolig, SSB)
+covers *resale* homes, and new builds usually sell at a premium per m² over
+comparable resale homes. So each scenario shows two figures:
+
+```
+resale         = projected resale market at delivery
+fair off-plan  = resale × (1 + new_build_premium) × (1 + off_plan_risk_discount)
+```
+
+`new_build_premium: 0.10` and `off_plan_risk_discount: -0.04` live in
+`config.yaml` (`on_plan`). The premium is a heuristic: SSB's last published
+comparison (detached houses, not apartments) put Oslo new builds roughly
+10–13% above resale in 2017–2018 and almost level in 2019, so the gap moves
+with the market. If you know current prices for comparable new projects
+nearby, use those instead. The risk discount is what a buyer should ask for
+waiting until delivery without being able to inspect the finished home.
 
 **`--horizon-months` is counted from today**, not from the latest data
 point: if that point is 8 months old, a 20-month horizon means 28 months of
@@ -187,8 +213,10 @@ row by hand in `data/bydel_prices.csv` (simple format:
 ## Model limitations
 
 - **The adjustments are heuristics, not a hedonic regression.** The
-  adjustment weights (`config.yaml`), including the size curve, are
-  reasonable starting points, not statistically calibrated coefficients.
+  adjustment weights (`config.yaml`), the size elasticity and the new-build
+  premium are reasonable starting points, not statistically calibrated
+  coefficients. (The per-bydel typical sizes, on the other hand, are
+  measured: Oslo kommune table BOL018.)
   Correct them as you use the tool — that is explicitly the spirit of the
   project.
 - **A bydel is still a large area.** A premium micro-area inside a large,
@@ -217,6 +245,9 @@ row by hand in `data/bydel_prices.csv` (simple format:
   user only sets it when relevant.
 - **Krogsveen is not scraped automatically** (see below). The cross-check
   was done only once, by hand, during development.
+- **The typical sizes per bydel are a snapshot** (2023–2025 sales, fetched
+  2026-12-06) and are not refreshed by `fetch_data.py`. They move slowly;
+  update them in `config.yaml` once a year or so.
 - **The SSB index (table 07221) is an index, not a NOK/m² price.** It is
   only used as a macro benchmark shown for information in `project`; it
   does not enter any calculation in `evaluate` or `project`.
@@ -229,6 +260,7 @@ row by hand in `data/bydel_prices.csv` (simple format:
 |---|---|---|
 | [Nordvikbolig](https://www.nordvikbolig.no/prisstatistikk/oslo-fylke/oslo) | Primary, scraped automatically | Average price/m² (`snittKvmPris`) per bydel + history. Data read from the JSON already embedded in each page (`__NEXT_DATA__`), no fragile table/chart parsing. |
 | [Krogsveen](https://www.krogsveen.no/prisstatistikk/oslo-monthly) | Manual cross-check only | Oslo-wide figure checked by hand on 2026-08-19: identical to Nordvikbolig (100 590 NOK/m², -0.4%/yr, 953 sales/month) — consistent, both republish the same aggregated statistics (Eiendom Norge / Eiendomsverdi AS / Finn.no). No structured data found without running the interactive chart's JS → not added to the automatic scraping, to keep it simple and reliable. |
+| [Oslo kommune statistics bank, table BOL018](https://statistikkbanken.oslo.kommune.no/statbank/pxweb/no/db1/db1__Boliger%20og%20byggevirksomhet__Boligpriser/ok-bol018.px/) | Typical apartment size per bydel (one-off) | Average size (and price/m²) of apartments sold per bydel and year. 2023–2025, sales-weighted, copied into `config.yaml`. The 2025 price/m² figures agree with Nordvikbolig to within ~2% (Grünerløkka 106 252 vs 108 128, Bjerke 86 345 vs 84 838), a useful cross-check. |
 | [SSB, table 07221](https://data.ssb.no/api/v0/no/table/07221) | Macro calibration, indicative | Price index (base 2015=100), Oslo med Bærum / Blokkleiligheter (apartment blocks), quarterly. Open API, no key. |
 
 Full details, fetch dates and extraction notes in
@@ -296,7 +328,15 @@ Deliberate deviations, documented here rather than left silent:
    but a constraint of the real source (see
    [Model limitations](#model-limitations)). The growth calculation is
    designed to stay correct despite this.
-7. **Average, not median.** The spec talks about a median price/m², but the
+7. **Off-plan output split into resale and fair off-plan price.** The spec
+   applied a flat discount to the resale projection; but the data is resale
+   and new builds usually sell at a premium, so a discount alone made most
+   new builds look overpriced. `on_plan.new_build_premium` was added, and
+   `discount_default` was renamed `off_plan_risk_discount` (the old name is
+   still read).
+8. **Per-bydel neutral size** for the size adjustment, from Oslo kommune
+   data, instead of one Oslo-wide value.
+9. **Average, not median.** The spec talks about a median price/m², but the
    source publishes an average (`snittKvmPris`); the labels and the CSV
    column (`price_per_sqm_avg`) say so.
 
