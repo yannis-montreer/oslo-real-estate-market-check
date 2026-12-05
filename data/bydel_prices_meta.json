@@ -20,6 +20,14 @@
       "filters": "region=001 (Oslo med Baerum), boligtype=03 (Blokkleiligheter), statistikkvariabel=Boligindeks",
       "coverage": "2023K1 to 2026K2 (14 quarters), stored in data/ssb_oslo_index.csv",
       "note": "This is an INDEX (base 2015=100), not a NOK/m2 price. Used only as an Oslo macro trend benchmark, shown for information in `cli.py project` next to the bydel projection. It does not replace the bydel series in the growth calculation."
+    },
+    "oslo_kommune_bol018": {
+      "table": "BOL018 - Gjennomsnittlig kvadratmeterpris og antall kvadratmeter for omsatte boliger (GO), 2018-2025",
+      "url": "https://statistikkbanken.oslo.kommune.no/statbank/api/v1/no/db1/Boliger%20og%20byggevirksomhet/Boligpriser/ok-bol018.px",
+      "fetched": "2026-12-06",
+      "filters": "boligtype=Blokkleilighet, years 2023-2025, geografi = bydel codes 1-16 + 100000 (Oslo)",
+      "use": "Average apartment size per bydel, weighted by number of sales over 2023-2025, copied by hand into config.yaml (bydels[].size_reference_sqm) as the neutral size of the size adjustment. Not refreshed by fetch_data.py.",
+      "note": "Sentrum has few apartment sales (121 over 3 years, avg 42 m2); since its price reference is the Oslo-wide average, it uses the Oslo-wide size (64.7 m2) instead."
     }
   },
   "missing_bydels": [
