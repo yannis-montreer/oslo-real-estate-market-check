@@ -55,7 +55,7 @@ import requests
 from bs4 import BeautifulSoup
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from scripts.data_access import load_config  # noqa: E402
+from scripts.data_access import LEGACY_PRICE_COLUMN, PRICE_COLUMN, load_config  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 DATA_DIR = PROJECT_ROOT / "data"
@@ -134,8 +134,9 @@ def upsert_csv_rows(csv_path: Path, new_rows: list[tuple[str, str, int, str]]) -
     if csv_path.exists():
         with open(csv_path, newline="", encoding="utf-8") as f:
             for row in csv.DictReader(f):
+                price = row.get(PRICE_COLUMN) or row.get(LEGACY_PRICE_COLUMN)
                 existing[(row["bydel"], row["year_month"])] = (
-                    row["bydel"], row["year_month"], row["price_per_sqm_median"], row["source"]
+                    row["bydel"], row["year_month"], price, row["source"]
                 )
     for bydel, year_month, price, source in new_rows:
         existing[(bydel, year_month)] = (bydel, year_month, str(price), source)
@@ -143,7 +144,7 @@ def upsert_csv_rows(csv_path: Path, new_rows: list[tuple[str, str, int, str]]) -
     rows_out = sorted(existing.values(), key=lambda r: (r[0], r[1]))
     with open(csv_path, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
-        writer.writerow(["bydel", "year_month", "price_per_sqm_median", "source"])
+        writer.writerow(["bydel", "year_month", PRICE_COLUMN, "source"])
         writer.writerows(rows_out)
     return len(rows_out)
 

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import csv
 import json
+from datetime import date
 from pathlib import Path
 from typing import Any
 
@@ -54,17 +55,30 @@ def canonical_bydel_names(config: dict[str, Any]) -> list[str]:
     return [b["name"] for b in config["bydels"]]
 
 
+# Nom de colonne du prix/m² dans data/bydel_prices.csv. La source
+# (Nordvikbolig, champ `snittKvmPris`) publie une MOYENNE (« snitt »), pas une
+# médiane : l'ancien nom `price_per_sqm_median` était trompeur. Il reste
+# accepté en lecture pour ne pas casser un CSV édité à la main.
+PRICE_COLUMN = "price_per_sqm_avg"
+LEGACY_PRICE_COLUMN = "price_per_sqm_median"
+
+
 def load_bydel_prices(csv_path: Path) -> dict[str, list[dict[str, Any]]]:
-    """Retourne {bydel: [ {year_month, price_per_sqm_median, source}, ... ]}."""
+    """Retourne {bydel: [ {year_month, price_per_sqm_avg, source}, ... ]}."""
     data: dict[str, list[dict[str, Any]]] = {}
     with open(csv_path, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         for row in reader:
             bydel = row["bydel"]
+            raw_price = row.get(PRICE_COLUMN) or row.get(LEGACY_PRICE_COLUMN)
+            if raw_price is None:
+                raise ValueError(
+                    f"{csv_path}: colonne '{PRICE_COLUMN}' introuvable (ligne {reader.line_num})."
+                )
             data.setdefault(bydel, []).append(
                 {
                     "year_month": row["year_month"],
-                    "price_per_sqm_median": float(row["price_per_sqm_median"]),
+                    "price_per_sqm_avg": float(raw_price),
                     "source": row["source"],
                 }
             )
@@ -95,15 +109,22 @@ def get_price_series(
     return series
 
 
-def get_latest_price_point(
-    bydel_data: dict[str, list[dict[str, Any]]], bydel_name: str
-) -> dict[str, Any]:
-    series = get_price_series(bydel_data, bydel_name)
-    return series[-1]  # déjà trié par year_month croissant
-
-
 def load_meta(meta_path: Path) -> dict[str, Any] | None:
     if not meta_path.exists():
         return None
     with open(meta_path, encoding="utf-8") as f:
         return json.load(f)
+
+
+def parse_year_month(year_month: str) -> date:
+    year, month = year_month.split("-")[:2]
+    return date(int(year), int(month), 1)
+
+
+def months_between(earlier: date, later: date) -> int:
+    return (later.year - earlier.year) * 12 + (later.month - earlier.month)
+
+
+def add_months(d: date, months: int) -> date:
+    total = d.year * 12 + (d.month - 1) + months
+    return date(total // 12, total % 12 + 1, 1)

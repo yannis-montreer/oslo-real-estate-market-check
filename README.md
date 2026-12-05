@@ -30,7 +30,7 @@ Vérifier que tout fonctionne :
 pytest
 ```
 
-29 tests, tous verts au moment de la livraison.
+46 tests, tous verts au moment de la livraison.
 
 ## Utilisation
 
@@ -43,14 +43,27 @@ python cli.py evaluate --price 4500000 --sqm 52 --bydel "Grünerløkka" \
 
 ```
 Bydel: Grünerløkka
-Prix/m² médian du quartier: 108 128 NOK (données 2026-04)
+Prix/m² moyen du quartier: 106 786 NOK (moyenne de 4 points, 2025-07 → 2026-04)
 Prix/m² de l'appartement: 86 538 NOK
-Référence ajustée (taille 52m² +5%, ascenseur +3%, balcon +4%): 120 632 NOK
+Référence ajustée (taille 52m² +5%, ascenseur +3%, balcon +4%): 119 135 NOK
 
-Verdict: EN-DESSOUS DU marché ajusté, d'environ -28%
-(comparaison brute au quartier seul: -20%)
+Verdict: EN-DESSOUS DU marché ajusté, d'environ -27%
+(comparaison brute au quartier seul: -19%)
+⚠ Données datées : le point le plus récent (2026-04) a 8 mois. Le marché a pu bouger depuis — relancez scripts/fetch_data.py si une donnée plus récente est publiée.
 ⚠ Estimation grossière, ±10-15%. Ne remplace pas une évaluation professionnelle.
 ```
+
+**Référence du quartier = moyenne des derniers mois, pas le seul dernier
+point.** Un trimestre isolé varie souvent de ±5% au niveau bydel ; l'outil
+moyenne donc tous les points des `reference_window_months: 9` derniers mois
+(≈ 4 trimestres pour un bydel, 10 mois pour le fallback Sentrum mensuel).
+Mettre `0` dans `config.yaml` pour revenir au seul dernier point. Si la
+donnée la plus récente a plus de `stale_data_warning_months: 6` mois, un
+avertissement "Données datées" s'affiche.
+
+**Moyenne, pas médiane.** La source (Nordvikbolig, champ `snittKvmPris`)
+publie un prix/m² *moyen* (« snitt »). Une moyenne est tirée vers le haut par
+quelques ventes très chères — à garder en tête dans Frogner ou Vestre Aker.
 
 Le terme "taille 52m² +5%" est calculé automatiquement (voir plus bas) : les
 flags qualitatifs, eux, restent tous optionnels :
@@ -59,7 +72,7 @@ flags qualitatifs, eux, restent tous optionnels :
 python cli.py evaluate --price 4500000 --sqm 52 --bydel "Grünerløkka"
 ```
 
-Sans eux, l'outil compare au prix médian du quartier ajusté par la seule
+Sans eux, l'outil compare au prix moyen du quartier ajusté par la seule
 taille et le signale dans la sortie ("aucun flag qualitatif fourni").
 
 Flags disponibles pour `evaluate` :
@@ -102,19 +115,32 @@ python cli.py project --bydel "Bjerke" --horizon-months 20
 
 ```
 Bydel: Bjerke
-Croissance annualisée observée (33 derniers mois, 12 points): 2.9%/an
-Horizon: 20 mois
+Tendance annualisée (régression sur 12 points, 33 mois): 3.6%/an (±1.1 pt)
+Dernière donnée: 2026-04 (valeur de tendance 86 645 NOK/m², observée 84 838 NOK/m²)
+Horizon: 20 mois à partir d'aujourd'hui → livraison ~2028-08
+  (dernière donnée vieille de 8 mois : extrapolation totale de 28 mois)
 Décote on-plan: -4%
 
-Projection prix/m² à la livraison:
-  Scénario bas (0.9%/an)           82 651 NOK/m²
-  Scénario central (2.9%/an)       85 400 NOK/m²
-  Scénario haut (4.9%/an)          88 184 NOK/m²
+Projection prix/m² moyen à la livraison:
+  Scénario bas (1.6%/an)           86 272 NOK/m²
+  Scénario central (3.6%/an)       90 287 NOK/m²
+  Scénario haut (5.6%/an)          94 408 NOK/m²
 ⚠ Projection basée sur extrapolation de tendance historique. Ne tient pas compte des taux d'intérêt futurs ni de l'offre neuve locale.
 ⚠ Estimation grossière, ±10-15%. Ne remplace pas une évaluation professionnelle.
 
 Repère macro — indice SSB (table 07221, Oslo med Bærum/Blokkleiligheter, 2023K1–2026K2): +3.4%/an. Pas une donnée bydel, indicatif uniquement.
 ```
+
+**Méthode de tendance.** Régression log-linéaire (moindres carrés de
+log(prix) sur le temps réel en mois) sur tous les points des
+`lookback_months_for_growth` derniers mois. Le "±x pt" est l'écart-type du
+taux estimé : s'il dépasse l'écart bas/haut (`growth_rate_variance`), les
+scénarios sous-estiment l'incertitude. La projection part de la valeur de la
+droite de tendance au dernier point (pas du dernier point brut, bruité).
+
+**`--horizon-months` se compte à partir d'aujourd'hui**, pas de la dernière
+donnée : si celle-ci a 8 mois, un horizon de 20 mois donne 28 mois
+d'extrapolation, et la sortie l'affiche.
 
 La dernière ligne (repère SSB) est purement indicative et n'apparaît que si
 `data/ssb_oslo_index.csv` est présent et lisible — elle ne fait jamais
@@ -154,7 +180,8 @@ Nordvikbolig change, ce bydel-là est signalé en erreur (code de sortie 2) et
 les autres continuent — le CSV existant n'est jamais écrasé par des données
 partielles ou corrompues. En dernier recours, on peut toujours ajouter/
 corriger une ligne à la main dans `data/bydel_prices.csv` (format simple :
-`bydel,year_month,price_per_sqm_median,source`).
+`bydel,year_month,price_per_sqm_avg,source` ; l'ancien nom de colonne
+`price_per_sqm_median` reste accepté en lecture).
 
 ## Limites du modèle
 
@@ -166,7 +193,7 @@ corriger une ligne à la main dans `data/bydel_prices.csv` (format simple :
 - **Le bydel reste une zone large.** Un micro-secteur premium au sein d'un
   grand bydel hétérogène (ex. Vinderen, quartier pavillonnaire cossu dans
   Vestre Aker, qui va de Smestad à Holmenkollen) peut s'écarter fortement de
-  la médiane de tout le bydel — un écart de +60-80% dans ce cas n'indique pas
+  la moyenne de tout le bydel — un écart de +60-80% dans ce cas n'indique pas
   forcément que le prix est déraisonnable, juste que le référentiel "bydel"
   est trop grossier pour cette adresse précise. Aucun ajustement dans
   `config.yaml` ne corrige ce problème d'échelle ; seule une vraie
@@ -177,7 +204,8 @@ corriger une ligne à la main dans `data/bydel_prices.csv` (format simple :
   globale (utilisée en fallback pour "Sentrum") est mensuelle. Le calcul de
   croissance dans `project_growth.py` s'appuie sur le temps réellement
   écoulé entre points, pas sur un nombre de lignes — donc reste correct
-  malgré cet espacement irrégulier, mais moins de points = moins fiable.
+  malgré cet espacement irrégulier, mais moins de points = moins fiable
+  (l'écart-type affiché le reflète).
 - **`Sentrum` n'a pas de donnée propre.** Nordvikbolig ne découpe pas ce
   bydel individuellement (confirmé en listant les bydels disponibles sur le
   site). Les lignes `Sentrum` du CSV utilisent la moyenne Oslo globale comme
@@ -200,7 +228,7 @@ corriger une ligne à la main dans `data/bydel_prices.csv` (format simple :
 
 | Source | Rôle | Détails |
 |---|---|---|
-| [Nordvikbolig](https://www.nordvikbolig.no/prisstatistikk/oslo-fylke/oslo) | Primaire, scrapée automatiquement | Prix/m² médian par bydel + historique. Donnée lue depuis le JSON déjà embarqué dans chaque page (`__NEXT_DATA__`), pas de parsing de tableau/graphique fragile. |
+| [Nordvikbolig](https://www.nordvikbolig.no/prisstatistikk/oslo-fylke/oslo) | Primaire, scrapée automatiquement | Prix/m² moyen (`snittKvmPris`) par bydel + historique. Donnée lue depuis le JSON déjà embarqué dans chaque page (`__NEXT_DATA__`), pas de parsing de tableau/graphique fragile. |
 | [Krogsveen](https://www.krogsveen.no/prisstatistikk/oslo-monthly) | Recoupement manuel uniquement | Chiffre Oslo global vérifié à la main le 2026-08-19 : identique à Nordvikbolig (100 590 NOK/m², -0,4%/an, 953 ventes/mois) — cohérent, les deux republient les mêmes stats agrégées (Eiendom Norge / Eiendomsverdi AS / Finn.no). Pas de donnée structurée trouvée sans exécuter le JS du graphique interactif → non intégrée au scraping automatique pour rester simple et fiable. |
 | [SSB, table 07221](https://data.ssb.no/api/v0/no/table/07221) | Calibration macro, indicative | Indice des prix (base 2015=100), Oslo med Bærum / Blokkleiligheter, trimestriel. API ouverte, pas de clé. |
 
@@ -282,7 +310,7 @@ tel quel.
 ```
 oslo-market-check/
 ├── data/
-│   ├── bydel_prices.csv        # série historique prix/m² par bydel (216 lignes, 16 bydels)
+│   ├── bydel_prices.csv        # série historique prix/m² moyen par bydel (216 lignes, 16 bydels)
 │   ├── bydel_prices_meta.json  # dates de mise à jour, sources, notes
 │   └── ssb_oslo_index.csv      # indice SSB (repère macro, hors spec initial — voir ci-dessus)
 ├── scripts/
