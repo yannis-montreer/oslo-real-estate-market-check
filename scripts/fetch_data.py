@@ -1,43 +1,42 @@
 # -*- coding: utf-8 -*-
 """
-Actualise data/bydel_prices.csv (Nordvikbolig) et data/ssb_oslo_index.csv (SSB).
+Refreshes data/bydel_prices.csv (Nordvikbolig) and data/ssb_oslo_index.csv (SSB).
 
-À LANCER MANUELLEMENT, 1x/mois maximum — pas de cron, pas de boucle, pas de
-polling. Voir README.md, section "Mise à jour des données".
+RUN BY HAND, at most once a month — no cron, no loop, no polling. See
+README.md, "Updating the data".
 
-Contraintes légales respectées (voir spec) :
-  - Uniquement des pages de statistiques déjà agrégées, publiques,
-    volontairement publiées par leurs éditeurs (pas d'annonces individuelles,
-    pas de fiches de transaction unitaires).
-  - robots.txt vérifié programmatiquement avant chaque requête.
-  - User-Agent identifiable.
-  - Une requête par page cible, avec une pause entre chaque (pas de boucle
-    agressive) ; ce script entier n'est censé tourner qu'une fois par mois.
-  - Aucune requête vers le site national de petites annonces (CGU
-    anti-scraping explicites) ni vers un site de valorisation à paywall.
-    La liste nominative des sources interdites est documentée dans
-    README.md plutôt que répétée ici, pour ne pas laisser leur nom traîner
-    dans plusieurs fichiers de code. Krogsveen n'est PAS scrapé
-    automatiquement — cross-check manuel uniquement, documenté dans
-    data/bydel_prices_meta.json.
+Legal constraints respected (see spec):
+  - Only pages of already-aggregated, public statistics that their
+    publishers chose to publish (no individual listings, no individual
+    transaction records).
+  - robots.txt checked programmatically before every request.
+  - Identifiable User-Agent.
+  - One request per target page, with a pause between each (no aggressive
+    loop); the whole script is meant to run only once a month.
+  - No requests to the national classifieds site (explicit anti-scraping
+    terms of service) or to any paywalled valuation site. The list of
+    forbidden sources by name is documented in README.md rather than
+    repeated here, so their names don't end up scattered across code files.
+    Krogsveen is NOT scraped automatically — manual cross-check only,
+    documented in data/bydel_prices_meta.json.
 
-Ce que fait ce script concrètement :
-  1. Récupère la page Nordvikbolig de chaque bydel + la page Oslo globale
-     (utilisée comme fallback pour "Sentrum", qui n'est pas découpé
-     individuellement par la source — voir config.yaml).
-  2. Extrait la série de prix depuis le JSON déjà embarqué par le site dans
-     <script id="__NEXT_DATA__"> (payload Apollo/GraphQL server-rendered).
-     C'est plus robuste qu'un parsing de tableau HTML ou de graphique SVG/
-     canvas : la donnée est structurée, pas besoin de deviner un sélecteur
-     CSS fragile. Si Nordvikbolig change son framework front-end, cette
-     balise disparaîtra et le script échouera PROPREMENT (voir
-     DataShapeError plus bas), pas silencieusement.
-  3. Upsert dans data/bydel_prices.csv (fusion par clé (bydel, year_month),
-     préserve l'historique existant même si la fenêtre glissante du site
-     réduit un jour la période couverte).
-  4. Récupère l'indice SSB (table 07221) en best-effort ; un échec SSB
-     n'empêche pas la mise à jour Nordvikbolig (SSB n'est qu'un repère macro
-     indicatif, pas une donnée bloquante).
+What this script actually does:
+  1. Fetches the Nordvikbolig page for each bydel + the Oslo-wide page
+     (used as a fallback for "Sentrum", which the source does not break out
+     individually — see config.yaml).
+  2. Extracts the price series from the JSON the site already embeds in
+     <script id="__NEXT_DATA__"> (server-rendered Apollo/GraphQL payload).
+     This is sturdier than parsing an HTML table or an SVG/canvas chart: the
+     data is structured, no need to guess a fragile CSS selector. If
+     Nordvikbolig changes its front-end framework, this tag will disappear
+     and the script will fail CLEANLY (see DataShapeError below), not
+     silently.
+  3. Upserts into data/bydel_prices.csv (merge on the (bydel, year_month)
+     key; existing history is kept even if the site's sliding window ever
+     shortens the period it covers).
+  4. Fetches the SSB index (table 07221) on a best-effort basis; an SSB
+     failure does not block the Nordvikbolig update (SSB is only an
+     indicative macro benchmark, not essential data).
 """
 from __future__ import annotations
 
@@ -62,8 +61,8 @@ DATA_DIR = PROJECT_ROOT / "data"
 
 
 class DataShapeError(Exception):
-    """La page a été récupérée mais sa structure ne correspond plus à ce que
-    le script sait parser (site changé de framework, renommé un champ, etc.)."""
+    """The page was fetched but its structure no longer matches what this
+    script knows how to parse (site switched framework, renamed a field, etc.)."""
 
 
 # --------------------------------------------------------------------------
@@ -88,18 +87,18 @@ def fetch_bydel_page(page_url: str, user_agent: str, timeout: float = 15.0) -> s
 
 
 def extract_price_series(html: str) -> list[dict[str, Any]]:
-    """Parse la balise __NEXT_DATA__ et retourne [{"year_month", "price"}, ...].
+    """Parse the __NEXT_DATA__ tag and return [{"year_month", "price"}, ...].
 
-    Structure attendue (constatée le 2026-08-19) :
+    Expected structure (observed on 2026-08-19):
       props.apolloState.ROOT_QUERY["priceStatistics({...})"].indexes
-      -> liste de {"dato": "YYYY-MM-DDT...", "snittKvmPris": float, ...}
+      -> list of {"dato": "YYYY-MM-DDT...", "snittKvmPris": float, ...}
     """
     soup = BeautifulSoup(html, "html.parser")
     script = soup.find("script", id="__NEXT_DATA__")
     if script is None or not script.string:
         raise DataShapeError(
-            "Balise <script id='__NEXT_DATA__'> introuvable — la structure de "
-            "la page a probablement changé."
+            "<script id='__NEXT_DATA__'> tag not found — the page structure "
+            "has probably changed."
         )
     try:
         payload = json.loads(script.string)
@@ -107,18 +106,18 @@ def extract_price_series(html: str) -> list[dict[str, Any]]:
         key = next(k for k in root_query if k.startswith("priceStatistics("))
         indexes = root_query[key]["indexes"]
         if not isinstance(indexes, list):
-            raise DataShapeError("Champ 'indexes' inattendu (pas une liste).")
+            raise DataShapeError("Unexpected 'indexes' field (not a list).")
     except (KeyError, TypeError, json.JSONDecodeError) as exc:
-        raise DataShapeError(f"Structure JSON inattendue dans __NEXT_DATA__: {exc}") from exc
+        raise DataShapeError(f"Unexpected JSON structure in __NEXT_DATA__: {exc}") from exc
     except StopIteration as exc:
-        raise DataShapeError("Champ 'priceStatistics(...)' introuvable dans ROOT_QUERY.") from exc
+        raise DataShapeError("'priceStatistics(...)' field not found in ROOT_QUERY.") from exc
 
     rows = []
     for entry in indexes:
         try:
             rows.append({"year_month": entry["dato"][:7], "price": round(entry["snittKvmPris"])})
         except (KeyError, TypeError) as exc:
-            raise DataShapeError(f"Entrée 'indexes' malformée: {entry!r} ({exc})") from exc
+            raise DataShapeError(f"Malformed 'indexes' entry: {entry!r} ({exc})") from exc
     return rows
 
 
@@ -127,9 +126,9 @@ def extract_price_series(html: str) -> list[dict[str, Any]]:
 # --------------------------------------------------------------------------
 
 def upsert_csv_rows(csv_path: Path, new_rows: list[tuple[str, str, int, str]]) -> int:
-    """Fusionne new_rows = [(bydel, year_month, price, source), ...] dans le
-    CSV existant, clé (bydel, year_month), et réécrit trié. Retourne le
-    nombre total de lignes après fusion."""
+    """Merge new_rows = [(bydel, year_month, price, source), ...] into the
+    existing CSV, keyed on (bydel, year_month), and rewrite it sorted.
+    Returns the total number of rows after the merge."""
     existing: dict[tuple[str, str], tuple[str, str, str, str]] = {}
     if csv_path.exists():
         with open(csv_path, newline="", encoding="utf-8") as f:
@@ -170,10 +169,9 @@ def _last_n_quarters(n: int, today: date | None = None) -> list[str]:
     today = today or date.today()
     quarter = (today.month - 1) // 3 + 1
     year = today.year
-    # Le trimestre calendaire en cours n'est jamais encore publié par SSB
-    # (les stats trimestrielles paraissent après la fin du trimestre, avec un
-    # délai de traitement). On ancre donc la fenêtre sur le dernier trimestre
-    # déjà terminé, pas le trimestre courant.
+    # SSB never publishes the current calendar quarter yet (quarterly stats
+    # come out after the quarter ends, with a processing delay). So the window
+    # is anchored on the last completed quarter, not the current one.
     quarter -= 1
     if quarter == 0:
         quarter, year = 4, year - 1
@@ -187,12 +185,12 @@ def _last_n_quarters(n: int, today: date | None = None) -> list[str]:
 
 
 def fetch_ssb_index(ssb_cfg: dict[str, Any], timeout: float = 20.0) -> list[dict[str, Any]]:
-    """Récupère l'indice SSB (table 07221 par défaut, voir config.yaml).
+    """Fetch the SSB index (table 07221 by default, see config.yaml).
 
-    NB: SSB publie ses données trimestriellement avec un décalage — demander
-    le tout dernier trimestre calendaire peut renvoyer une erreur si SSB ne
-    l'a pas encore publié. C'est attendu : l'appelant (main()) traite un
-    échec SSB comme non bloquant.
+    NB: SSB publishes quarterly data with a lag — asking for the very latest
+    calendar quarter may return an error if SSB has not published it yet.
+    That is expected: the caller (main()) treats an SSB failure as
+    non-blocking.
     """
     quarters = _last_n_quarters(ssb_cfg["quarters_lookback"])
     body = {
@@ -237,19 +235,19 @@ def write_ssb_csv(path: Path, rows: list[dict[str, Any]]) -> None:
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
-        description="Actualise data/bydel_prices.csv et data/ssb_oslo_index.csv. "
-        "À lancer manuellement, 1x/mois maximum."
+        description="Refreshes data/bydel_prices.csv and data/ssb_oslo_index.csv. "
+        "Run by hand, at most once a month."
     )
     parser.add_argument(
         "--only", default=None,
-        help="Ne rafraîchir qu'un seul bydel (nom exact de config.yaml), pour tester rapidement.",
+        help="Refresh a single bydel only (exact name from config.yaml), for quick tests.",
     )
     parser.add_argument(
         "--dry-run", action="store_true",
-        help="Récupère et affiche un résumé sans écrire les fichiers CSV/JSON.",
+        help="Fetch and print a summary without writing the CSV/JSON files.",
     )
     parser.add_argument(
-        "--skip-ssb", action="store_true", help="Ne pas rafraîchir data/ssb_oslo_index.csv.",
+        "--skip-ssb", action="store_true", help="Do not refresh data/ssb_oslo_index.csv.",
     )
     args = parser.parse_args(argv)
 
@@ -259,15 +257,15 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         rp = make_robot_parser(nordvik_cfg["robots_txt"])
-    except Exception as exc:  # réseau indisponible, DNS, etc.
-        print(f"Impossible de lire robots.txt ({exc}) — on n'insiste pas, arrêt.", file=sys.stderr)
+    except Exception as exc:  # network down, DNS, etc.
+        print(f"Could not read robots.txt ({exc}) — not insisting, stopping.", file=sys.stderr)
         return 1
 
     bydels = config["bydels"]
     if args.only:
         bydels = [b for b in bydels if b["name"] == args.only]
         if not bydels:
-            print(f"Bydel inconnu dans config.yaml: {args.only!r}", file=sys.stderr)
+            print(f"Bydel not found in config.yaml: {args.only!r}", file=sys.stderr)
             return 1
 
     targets: list[tuple[str, str]] = [("Sentrum", nordvik_cfg["oslo_citywide_slug"])]
@@ -279,14 +277,14 @@ def main(argv: list[str] | None = None) -> int:
     for name, slug in targets:
         url = nordvik_cfg["page_template"].format(slug=slug)
         if not rp.can_fetch(user_agent, url):
-            print(f"robots.txt interdit {url}, on saute.", file=sys.stderr)
+            print(f"robots.txt disallows {url}, skipping.", file=sys.stderr)
             failures.append(name)
             continue
         try:
             html = fetch_bydel_page(url, user_agent)
             series = extract_price_series(html)
         except (requests.RequestException, DataShapeError) as exc:
-            print(f"Échec récupération '{name}' ({url}): {exc}", file=sys.stderr)
+            print(f"Failed to fetch '{name}' ({url}): {exc}", file=sys.stderr)
             failures.append(name)
             continue
 
@@ -294,35 +292,35 @@ def main(argv: list[str] | None = None) -> int:
         for point in series:
             new_rows.append((name, point["year_month"], point["price"], source))
 
-        print(f"OK  {name}: {len(series)} points récupérés.")
+        print(f"OK  {name}: {len(series)} points fetched.")
         time.sleep(float(nordvik_cfg.get("request_delay_seconds", 1.0)))
 
     if not new_rows:
-        print("Aucune donnée Nordvikbolig récupérée — fichiers existants non modifiés.", file=sys.stderr)
+        print("No Nordvikbolig data fetched — existing files left unchanged.", file=sys.stderr)
         return 1
 
     if args.dry_run:
-        print(f"\n[dry-run] {len(new_rows)} lignes récupérées, rien écrit sur disque.")
+        print(f"\n[dry-run] {len(new_rows)} rows fetched, nothing written to disk.")
     else:
         total = upsert_csv_rows(DATA_DIR / "bydel_prices.csv", new_rows)
-        print(f"\ndata/bydel_prices.csv mis à jour ({total} lignes au total).")
+        print(f"\ndata/bydel_prices.csv updated ({total} rows in total).")
         update_meta_last_updated(DATA_DIR / "bydel_prices_meta.json")
 
     if not args.skip_ssb:
         try:
             ssb_rows = fetch_ssb_index(config["sources"]["ssb"])
             if args.dry_run:
-                print(f"[dry-run] {len(ssb_rows)} trimestres SSB récupérés, rien écrit.")
+                print(f"[dry-run] {len(ssb_rows)} SSB quarters fetched, nothing written.")
             else:
                 write_ssb_csv(DATA_DIR / "ssb_oslo_index.csv", ssb_rows)
-                print(f"data/ssb_oslo_index.csv mis à jour ({len(ssb_rows)} trimestres).")
+                print(f"data/ssb_oslo_index.csv updated ({len(ssb_rows)} quarters).")
         except requests.RequestException as exc:
-            print(f"Échec récupération SSB (non bloquant, repère macro seulement): {exc}", file=sys.stderr)
+            print(f"SSB fetch failed (non-blocking, macro benchmark only): {exc}", file=sys.stderr)
 
     if failures:
         print(
-            f"\nBydels en échec: {', '.join(failures)}. "
-            f"Ajout manuel possible dans data/bydel_prices.csv si le scraping reste cassé.",
+            f"\nFailed bydels: {', '.join(failures)}. "
+            f"You can add rows manually to data/bydel_prices.csv if scraping stays broken.",
             file=sys.stderr,
         )
         return 2
