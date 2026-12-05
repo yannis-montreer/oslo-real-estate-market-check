@@ -20,6 +20,18 @@ The projection starts from the fitted trend value at the date of the latest
 point (not the raw latest point, which would bring back the noise of the
 last quarter), and the horizon is counted from TODAY: the months elapsed
 between the latest data point and today are added to the extrapolation.
+
+New-build vs resale: every price series used here (Nordvikbolig, SSB 07221)
+covers RESALE homes. New builds usually sell at a premium per m² over
+comparable resale homes, so the projected resale price is NOT what a fair
+off-plan price looks like. Each scenario therefore shows two figures:
+
+    resale          = trend value × (1 + growth) ** (months / 12)
+    fair off-plan   = resale × (1 + new_build_premium) × (1 + off_plan_risk_discount)
+
+The risk discount is what a buyer should ask for waiting until delivery
+without being able to inspect the finished home. Both rates live in
+config.yaml (`on_plan`) and are heuristics, not calibrated values.
 """
 from __future__ import annotations
 
@@ -49,7 +61,8 @@ class GrowthResult:
 class ProjectionScenario:
     label: str
     annualized_rate: float
-    price_per_sqm: float
+    resale_price_per_sqm: float        # projected resale market at delivery
+    fair_off_plan_price_per_sqm: float  # resale × new-build premium × off-plan risk discount
 
 
 @dataclass
@@ -57,7 +70,8 @@ class ProjectionResult:
     bydel: str
     growth: GrowthResult
     horizon_months: int
-    discount: float
+    new_build_premium: float
+    off_plan_risk_discount: float
     scenarios: list[ProjectionScenario]
     today: date | None = None
     data_age_months: int = 0
@@ -162,11 +176,18 @@ def project_apartment(
         )
     extrapolation_months = data_age_months + horizon_months
 
+    new_build_premium = on_plan_cfg.get("new_build_premium", 0.0)
+    # `discount_default` is the former name of the off-plan risk discount;
+    # still read so an older config.yaml keeps working.
+    off_plan_risk_discount = on_plan_cfg.get(
+        "off_plan_risk_discount", on_plan_cfg.get("discount_default", 0.0)
+    )
+
     scenarios: list[ProjectionScenario] = []
     if growth.annualized_rate is not None and growth.fitted_last_price is not None:
-        discount = on_plan_cfg["discount_default"]
         variance = on_plan_cfg["growth_rate_variance"]
         base_price = growth.fitted_last_price
+        new_build_factor = (1 + new_build_premium) * (1 + off_plan_risk_discount)
 
         def extrapolate(annual_rate: float) -> float:
             if annual_rate <= -1:
@@ -174,20 +195,22 @@ def project_apartment(
                     f"Annualised growth rate ({annual_rate:.1%}) implies a total market "
                     f"collapse: projection not reliable."
                 )
-            return base_price * (1 + annual_rate) ** (extrapolation_months / 12) * (1 + discount)
+            return base_price * (1 + annual_rate) ** (extrapolation_months / 12)
 
         for label, rate in (
             ("low", growth.annualized_rate - variance),
             ("central", growth.annualized_rate),
             ("high", growth.annualized_rate + variance),
         ):
-            scenarios.append(ProjectionScenario(label, rate, extrapolate(rate)))
+            resale = extrapolate(rate)
+            scenarios.append(ProjectionScenario(label, rate, resale, resale * new_build_factor))
 
     return ProjectionResult(
         bydel=bydel,
         growth=growth,
         horizon_months=horizon_months,
-        discount=on_plan_cfg["discount_default"],
+        new_build_premium=new_build_premium,
+        off_plan_risk_discount=off_plan_risk_discount,
         scenarios=scenarios,
         today=current_month,
         data_age_months=data_age_months,
@@ -197,7 +220,11 @@ def project_apartment(
 
 
 def _fmt_nok(value: float) -> str:
-    return f"{round(value):,}".replace(",", " ") + " NOK/m²"
+    return _fmt_int(value) + " NOK/m²"
+
+
+def _fmt_int(value: float) -> str:
+    return f"{round(value):,}".replace(",", " ")
 
 
 def _fmt_ym(d: date) -> str:
@@ -234,13 +261,25 @@ def format_projection(result: ProjectionResult, precision_disclaimer: str) -> st
             f"  (latest data is {result.data_age_months} months old: "
             f"total extrapolation of {result.extrapolation_months} months)"
         )
-    lines.append(f"Off-plan discount: {result.discount * 100:.0f}%")
+    net = (1 + result.new_build_premium) * (1 + result.off_plan_risk_discount) - 1
+    lines.append(
+        f"New-build premium: {result.new_build_premium * 100:+.0f}%, "
+        f"off-plan risk discount: {result.off_plan_risk_discount * 100:+.0f}% "
+        f"(net {net * 100:+.1f}% over resale)"
+    )
     lines.append("")
-    lines.append("Projected average price/m² at delivery:")
+    lines.append(f"{'Average price/m² at delivery (NOK)':34} {'resale':>9} {'fair off-plan':>14}")
     for s in result.scenarios:
         rate_str = f"{s.annualized_rate * 100:.1f}%/yr"
-        label_str = f"{s.label.capitalize()} scenario ({rate_str})".ljust(32)
-        lines.append(f"  {label_str} {_fmt_nok(s.price_per_sqm)}")
+        label_str = f"  {s.label.capitalize()} scenario ({rate_str})".ljust(34)
+        lines.append(
+            f"{label_str} {_fmt_int(s.resale_price_per_sqm):>9} "
+            f"{_fmt_int(s.fair_off_plan_price_per_sqm):>14}"
+        )
+    lines.append(
+        "Compare a developer's asking price/m² with the 'fair off-plan' column; "
+        "'resale' is what a comparable existing home is expected to fetch."
+    )
 
     if g.warning:
         lines.append(f"⚠ {g.warning}")
