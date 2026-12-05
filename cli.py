@@ -1,14 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-Point d'entrée CLI de oslo-market-check.
+CLI entry point for oslo-market-check.
 
 Usage:
     python cli.py evaluate --price 4500000 --sqm 52 --bydel "Grünerløkka" \\
         --floor 3 --elevator yes --balcony yes --built-year 1998
     python cli.py project --bydel "Bjerke" --horizon-months 20
 
-Voir README.md pour la liste complète des options et leurs limites.
+See README.md for the full list of options and their limits.
 """
 from __future__ import annotations
 
@@ -28,11 +28,11 @@ SSB_CSV_PATH = PROJECT_ROOT / "data" / "ssb_oslo_index.csv"
 
 def _yes_no(value: str) -> bool:
     v = value.strip().lower()
-    if v in ("yes", "y", "oui", "true", "1"):
+    if v in ("yes", "y", "true", "1"):
         return True
-    if v in ("no", "n", "non", "false", "0"):
+    if v in ("no", "n", "false", "0"):
         return False
-    raise ValueError(f"Valeur booléenne attendue (yes/no), reçu: {value!r}")
+    raise ValueError(f"Expected a boolean value (yes/no), got: {value!r}")
 
 
 def build_parser():
@@ -40,45 +40,48 @@ def build_parser():
 
     parser = argparse.ArgumentParser(
         prog="cli.py",
-        description="Outil d'évaluation grossière du prix des appartements à Oslo, par bydel.",
+        description="Rough price check for Oslo apartments, by bydel (city district).",
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_eval = sub.add_parser(
-        "evaluate", help="Évalue un appartement existant par rapport au marché du bydel."
+        "evaluate", help="Compare an existing apartment's asking price with its bydel's market."
     )
-    p_eval.add_argument("--price", type=float, required=True, help="Prix demandé, en NOK.")
-    p_eval.add_argument("--sqm", type=float, required=True, help="Superficie, en m².")
+    p_eval.add_argument("--price", type=float, required=True, help="Asking price, in NOK.")
+    p_eval.add_argument("--sqm", type=float, required=True, help="Floor area, in m².")
     p_eval.add_argument(
-        "--bydel", type=str, required=True, help="Nom du bydel (voir config.yaml pour la liste)."
+        "--bydel", type=str, required=True, help="Bydel name (see config.yaml for the list)."
     )
     p_eval.add_argument(
-        "--floor", type=int, default=None, help="Étage de l'appartement (0 = rez-de-chaussée)."
+        "--floor", type=int, default=None, help="Apartment floor (0 = ground floor)."
     )
-    p_eval.add_argument("--elevator", type=_yes_no, default=None, help="Ascenseur présent (yes/no).")
-    p_eval.add_argument("--balcony", type=_yes_no, default=None, help="Balcon présent (yes/no).")
+    p_eval.add_argument("--elevator", type=_yes_no, default=None, help="Elevator in the building (yes/no).")
+    p_eval.add_argument("--balcony", type=_yes_no, default=None, help="Has a balcony (yes/no).")
     p_eval.add_argument(
-        "--built-year", type=int, default=None, dest="built_year", help="Année de construction."
+        "--built-year", type=int, default=None, dest="built_year", help="Year of construction."
     )
     p_eval.add_argument(
         "--top-floor-view",
         type=_yes_no,
         default=None,
         dest="top_floor_view",
-        help="Dernier étage avec vue dégagée (yes/no). Flag ajouté au-delà du spec initial, voir README.",
+        help="Top floor with an open view (yes/no). Flag added beyond the original spec, see README.",
     )
     p_eval.add_argument(
         "--renovated",
         type=_yes_no,
         default=None,
-        help="Rénové récemment (yes/no). Flag ajouté au-delà du spec initial, voir README.",
+        help="Recently renovated (yes/no). Flag added beyond the original spec, see README.",
     )
 
     p_proj = sub.add_parser(
-        "project", help="Projette le prix/m² d'un bydel à un horizon donné (achat sur plan)."
+        "project", help="Project a bydel's price/m² to a given horizon (off-plan purchase)."
     )
     p_proj.add_argument("--bydel", type=str, required=True)
-    p_proj.add_argument("--horizon-months", type=int, required=True, dest="horizon_months")
+    p_proj.add_argument(
+        "--horizon-months", type=int, required=True, dest="horizon_months",
+        help="Months from today until delivery.",
+    )
 
     return parser
 
@@ -107,7 +110,7 @@ def cmd_evaluate(args) -> int:
             renovated=args.renovated,
         )
     except (data_access.UnknownBydelError, data_access.NoDataForBydelError, ValueError) as exc:
-        print(f"Erreur: {exc}", file=sys.stderr)
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
 
     disclaimer = config["data"]["precision_disclaimer"]
@@ -126,7 +129,7 @@ def cmd_project(args) -> int:
             bydel_data=bydel_data,
         )
     except (data_access.UnknownBydelError, data_access.NoDataForBydelError, ValueError) as exc:
-        print(f"Erreur: {exc}", file=sys.stderr)
+        print(f"Error: {exc}", file=sys.stderr)
         return 1
 
     disclaimer = config["data"]["precision_disclaimer"]
@@ -137,8 +140,8 @@ def cmd_project(args) -> int:
 
 
 def _print_ssb_reference() -> None:
-    """Ligne de repère macro optionnelle (indice SSB) : purement indicative,
-    ne doit jamais faire échouer la commande `project` si absente/invalide."""
+    """Optional macro benchmark line (SSB index): purely indicative, must
+    never make the `project` command fail if missing or invalid."""
     if not SSB_CSV_PATH.exists():
         return
     try:
@@ -154,9 +157,9 @@ def _print_ssb_reference() -> None:
         quarterly_rate = (last_v / first_v) ** (1 / n_quarters) - 1
         annual_rate = (1 + quarterly_rate) ** 4 - 1
         print(
-            f"\nRepère macro — indice SSB (table 07221, {first['region']}/{first['boligtype']}, "
-            f"{first['quarter']}–{last['quarter']}): {annual_rate * 100:+.1f}%/an. "
-            f"Pas une donnée bydel, indicatif uniquement."
+            f"\nMacro benchmark — SSB index (table 07221, {first['region']}/{first['boligtype']}, "
+            f"{first['quarter']}–{last['quarter']}): {annual_rate * 100:+.1f}%/yr. "
+            f"Not bydel-level data, indicative only."
         )
     except (OSError, KeyError, ValueError, ZeroDivisionError):
         return
@@ -170,8 +173,8 @@ def main(argv: list[str] | None = None) -> int:
             return cmd_evaluate(args)
         if args.command == "project":
             return cmd_project(args)
-    except Exception as exc:  # filet de sécurité : jamais de traceback brut pour l'utilisateur
-        print(f"Erreur inattendue: {exc}", file=sys.stderr)
+    except Exception as exc:  # safety net: never show a raw traceback to the user
+        print(f"Unexpected error: {exc}", file=sys.stderr)
         return 1
     parser.print_help()
     return 1

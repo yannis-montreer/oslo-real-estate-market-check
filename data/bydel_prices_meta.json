@@ -4,28 +4,28 @@
     "nordvikbolig": {
       "url": "https://www.nordvikbolig.no/prisstatistikk/oslo-fylke/oslo",
       "fetched": "2026-08-19",
-      "coverage": "15/16 bydels d'Oslo. Donnees trimestrielles pour chaque bydel individuel (2023-07 a 2026-04), donnees mensuelles pour la moyenne Oslo globale (2023-08 a 2026-07).",
-      "extraction_note": "Donnees lues depuis le JSON embarque dans <script id=\"__NEXT_DATA__\"> de chaque page (apolloState.ROOT_QUERY.priceStatistics(...).indexes). Pas de parsing HTML fragile de tableau/graphique. robots.txt verifie (Disallow: */dokument/* uniquement, page /prisstatistikk/ autorisee)."
+      "coverage": "15/16 Oslo bydels. Quarterly data for each individual bydel (2023-07 to 2026-04), monthly data for the Oslo-wide average (2023-08 to 2026-07).",
+      "extraction_note": "Data read from the JSON embedded in <script id=\"__NEXT_DATA__\"> on each page (apolloState.ROOT_QUERY.priceStatistics(...).indexes, field snittKvmPris = average price per m2). No fragile HTML parsing of tables/charts. robots.txt checked (Disallow: */dokument/* only, /prisstatistikk/ page allowed)."
     },
     "krogsveen": {
       "url": "https://www.krogsveen.no/prisstatistikk/oslo-monthly",
       "checked": "2026-08-19",
-      "role": "Recoupement manuel uniquement en V1, PAS de scraping automatique.",
-      "note": "Chiffre Oslo global verifie a la main : 100 590 NOK/m2, -0.4% sur un an, 953 ventes/mois - identique a Nordvikbolig. Coherent car les deux sites republient les memes donnees agregees par Eiendom Norge / Eiendomsverdi AS / Finn.no (cf. disclaimer de la page Krogsveen). Aucune donnee structuree (JSON embarque ou API) trouvee sans executer le JS du graphique interactif -> pas integre a fetch_data.py pour rester dans l'esprit 'ne pas sur-ingenierer / ne pas construire de scraper fragile'. A revisiter en V2 si besoin."
+      "role": "Manual cross-check only in V1, NO automatic scraping.",
+      "note": "Oslo-wide figure checked by hand: 100 590 NOK/m2, -0.4% year on year, 953 sales/month - identical to Nordvikbolig. Consistent, since both sites republish the same aggregated data from Eiendom Norge / Eiendomsverdi AS / Finn.no (see the disclaimer on the Krogsveen page). No structured data (embedded JSON or API) found without running the interactive chart's JS -> not added to fetch_data.py, in keeping with 'don't over-engineer / don't build a fragile scraper'. To revisit in V2 if needed."
     },
     "ssb": {
-      "table": "07221 - Prisindeks for brukte boliger, etter region, boligtype, statistikkvariabel og kvartal",
+      "table": "07221 - Price index for existing dwellings, by region, type of building, contents and quarter",
       "url": "https://data.ssb.no/api/v0/no/table/07221",
       "fetched": "2026-08-19",
       "filters": "region=001 (Oslo med Baerum), boligtype=03 (Blokkleiligheter), statistikkvariabel=Boligindeks",
-      "coverage": "2023K1 a 2026K2 (14 trimestres), stocke dans data/ssb_oslo_index.csv",
-      "note": "C'est un INDICE (base 2015=100), pas un prix NOK/m2. Sert uniquement de repere de tendance macro Oslo, affiche a titre indicatif dans `cli.py project` a cote de la projection bydel. Ne remplace pas la serie du bydel dans le calcul de croissance."
+      "coverage": "2023K1 to 2026K2 (14 quarters), stored in data/ssb_oslo_index.csv",
+      "note": "This is an INDEX (base 2015=100), not a NOK/m2 price. Used only as an Oslo macro trend benchmark, shown for information in `cli.py project` next to the bydel projection. It does not replace the bydel series in the growth calculation."
     }
   },
   "missing_bydels": [
     "Sentrum"
   ],
-  "fallback_note": "Sentrum n'est pas decoupe individuellement par Nordvikbolig (confirme en listant les 15 liens de bydels disponibles sur la page Oslo). Les lignes 'Sentrum' du CSV reprennent donc la moyenne Oslo globale (region Oslo Fylke / area oslo), avec source='nordvikbolig_oslo_avg_fallback'. `evaluate.py` detecte ce source tag et affiche un avertissement explicite a l'utilisateur quand ce fallback est utilise.",
-  "data_granularity_note": "Les series par bydel sont TRIMESTRIELLES chez Nordvikbolig (volume de ventes trop faible par bydel pour un indice mensuel fiable), pas mensuelles comme un lecteur rapide du spec pourrait le supposer. Le calcul de croissance dans project_growth.py est concu pour etre robuste a un espacement irregulier entre points (il se base sur le nombre reel de mois ecoules entre le premier et le dernier point, pas sur un comptage de lignes).",
-  "update_frequency": "Manuelle, recommandee 1x/mois maximum. Lancer: python scripts/fetch_data.py"
+  "fallback_note": "Sentrum is not broken out individually by Nordvikbolig (confirmed by listing the 15 bydel links available on the Oslo page). The 'Sentrum' rows in the CSV therefore carry the Oslo-wide average (region Oslo Fylke / area oslo), with source='nordvikbolig_oslo_avg_fallback'. `evaluate.py` detects this source tag and shows an explicit warning to the user whenever this fallback is used.",
+  "data_granularity_note": "Bydel series are QUARTERLY at Nordvikbolig (sales volume per bydel is too low for a reliable monthly index), not monthly as a quick reading of the spec might suggest. The growth calculation in project_growth.py is designed to handle irregular spacing between points (it fits a log-linear regression against the actual number of elapsed months, not a row count).",
+  "update_frequency": "Manual, recommended at most once a month. Run: python scripts/fetch_data.py"
 }
