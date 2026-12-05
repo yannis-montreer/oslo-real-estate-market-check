@@ -10,13 +10,23 @@ sans dépendre du CSV réel ni de la sortie console (voir tests/test_evaluate.py
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import date
 from typing import Any
 
-from scripts.data_access import get_latest_price_point
+from scripts.data_access import get_price_series, months_between, parse_year_month
 
 # Écart (en %) en-deçà duquel on considère le prix "aligné" plutôt que
 # franchement au-dessus/en-dessous. Voir config.yaml: data.verdict_neutral_band_pct.
 DEFAULT_NEUTRAL_BAND_PCT = 3.0
+
+# Fenêtre (en mois, comptée depuis le dernier point) sur laquelle on moyenne
+# les points pour obtenir la référence du quartier. Voir config.yaml:
+# data.reference_window_months.
+DEFAULT_REFERENCE_WINDOW_MONTHS = 9
+
+# Au-delà de cet âge (mois entre la dernière donnée et aujourd'hui), on
+# avertit que la référence est datée. Voir config.yaml: data.stale_data_warning_months.
+DEFAULT_STALE_DATA_WARNING_MONTHS = 6
 
 
 @dataclass
@@ -28,9 +38,11 @@ class AppliedAdjustment:
 @dataclass
 class EvaluationResult:
     bydel: str
-    median_price: float
-    median_period: str
-    median_source: str
+    reference_price: float          # moyenne des points de la fenêtre de référence
+    reference_period_start: str     # YYYY-MM du plus ancien point moyenné
+    reference_period_end: str       # YYYY-MM du plus récent point moyenné
+    reference_n_points: int
+    reference_source: str
     price_per_sqm_input: float
     applied_adjustments: list[AppliedAdjustment]
     adjusted_reference: float
@@ -39,6 +51,7 @@ class EvaluationResult:
     verdict_label: str
     is_fallback_source: bool
     neutral_band_pct: float = DEFAULT_NEUTRAL_BAND_PCT
+    data_age_months: int = 0
     warnings: list[str] = field(default_factory=list)
 
 
@@ -105,7 +118,7 @@ def compute_size_adjustment(
     `size_elasticity` contrôle la force de l'effet. Ce sont des valeurs de
     départ heuristiques, PAS calibrées statistiquement sur nos données — on
     n'a aucune donnée de taille dans data/bydel_prices.csv, juste un prix/m²
-    médian par bydel. SSB publie un vrai coefficient log(surface) empirique
+    moyen par bydel. SSB publie un vrai coefficient log(surface) empirique
     (table 14737, "Modell for beregning av boligverdi") ventilé par
     grunnkrets/type/âge, mais l'exploiter correctement demanderait une table
     de correspondance grunnkrets→bydel et une lecture attentive de leur
@@ -122,6 +135,24 @@ def compute_size_adjustment(
         return None
     pct = (reference / sqm) ** elasticity - 1
     return AppliedAdjustment(f"taille {sqm:.0f}m²", pct)
+
+
+def compute_reference_price(
+    series: list[dict[str, Any]], window_months: int
+) -> tuple[float, list[dict[str, Any]]]:
+    """Moyenne des points situés à `window_months` mois ou moins du dernier
+    point. Un seul trimestre bydel varie souvent de ±5% d'un point à l'autre :
+    moyenner les 3-4 derniers trimestres stabilise le verdict. La fenêtre est
+    temporelle (pas un nombre de lignes) pour rester cohérente entre les
+    séries trimestrielles (bydels) et mensuelles (fallback Sentrum).
+    Retourne (prix_moyen, points_utilisés)."""
+    pts = sorted(series, key=lambda p: p["year_month"])
+    last_date = parse_year_month(pts[-1]["year_month"])
+    window = [
+        p for p in pts
+        if months_between(parse_year_month(p["year_month"]), last_date) <= max(window_months, 0)
+    ]
+    return sum(p["price_per_sqm_avg"] for p in window) / len(window), window
 
 
 def _verdict_label(delta_pct: float, neutral_band_pct: float) -> str:
@@ -143,18 +174,27 @@ def evaluate_apartment(
     built_year: int | None = None,
     top_floor_view: bool | None = None,
     renovated: bool | None = None,
+    today: date | None = None,
 ) -> EvaluationResult:
     if sqm <= 0:
         raise ValueError("La superficie (--sqm) doit être strictement positive.")
     if price <= 0:
         raise ValueError("Le prix (--price) doit être strictement positif.")
 
-    latest = get_latest_price_point(bydel_data, bydel)
-    median_price = latest["price_per_sqm_median"]
-    median_source = latest["source"]
+    data_cfg = config.get("data", {})
+    series = get_price_series(bydel_data, bydel)
+    window_months = data_cfg.get("reference_window_months", DEFAULT_REFERENCE_WINDOW_MONTHS)
+    reference_price, window = compute_reference_price(series, window_months)
+    latest = window[-1]
+    reference_source = latest["source"]
+
+    today = today or date.today()
+    data_age_months = max(
+        0, months_between(parse_year_month(latest["year_month"]), date(today.year, today.month, 1))
+    )
 
     price_per_sqm_input = price / sqm
-    raw_delta_pct = (price_per_sqm_input - median_price) / median_price * 100
+    raw_delta_pct = (price_per_sqm_input - reference_price) / reference_price * 100
 
     qualitative = compute_adjustments(
         config["adjustments"],
@@ -168,18 +208,25 @@ def evaluate_apartment(
     size_adjustment = compute_size_adjustment(config["adjustments"], sqm)
     applied = ([size_adjustment] if size_adjustment is not None else []) + qualitative
     total_adjustment_pct = sum(a.pct for a in applied)
-    adjusted_reference = median_price * (1 + total_adjustment_pct)
+    adjusted_reference = reference_price * (1 + total_adjustment_pct)
     adjusted_delta_pct = (price_per_sqm_input - adjusted_reference) / adjusted_reference * 100
 
-    neutral_band = config.get("data", {}).get("verdict_neutral_band_pct", DEFAULT_NEUTRAL_BAND_PCT)
+    neutral_band = data_cfg.get("verdict_neutral_band_pct", DEFAULT_NEUTRAL_BAND_PCT)
     verdict = _verdict_label(adjusted_delta_pct, neutral_band)
 
     warnings: list[str] = []
-    is_fallback = "fallback" in median_source
+    is_fallback = "fallback" in reference_source
     if is_fallback:
         warnings.append(
             f"'{bydel}' n'est pas découpé individuellement par la source de données. "
             f"La moyenne Oslo globale est utilisée comme proxy (voir data/bydel_prices_meta.json)."
+        )
+    stale_after = data_cfg.get("stale_data_warning_months", DEFAULT_STALE_DATA_WARNING_MONTHS)
+    if data_age_months > stale_after:
+        warnings.append(
+            f"Données datées : le point le plus récent ({latest['year_month']}) a "
+            f"{data_age_months} mois. Le marché a pu bouger depuis — relancez "
+            f"scripts/fetch_data.py si une donnée plus récente est publiée."
         )
     if not qualitative:
         warnings.append(
@@ -190,9 +237,11 @@ def evaluate_apartment(
 
     return EvaluationResult(
         bydel=bydel,
-        median_price=median_price,
-        median_period=latest["year_month"],
-        median_source=median_source,
+        reference_price=reference_price,
+        reference_period_start=window[0]["year_month"],
+        reference_period_end=latest["year_month"],
+        reference_n_points=len(window),
+        reference_source=reference_source,
         price_per_sqm_input=price_per_sqm_input,
         applied_adjustments=applied,
         adjusted_reference=adjusted_reference,
@@ -201,6 +250,7 @@ def evaluate_apartment(
         verdict_label=verdict,
         is_fallback_source=is_fallback,
         neutral_band_pct=neutral_band,
+        data_age_months=data_age_months,
         warnings=warnings,
     )
 
@@ -210,9 +260,16 @@ def _fmt_nok(value: float) -> str:
 
 
 def format_evaluation(result: EvaluationResult, precision_disclaimer: str) -> str:
+    if result.reference_n_points > 1:
+        period = (
+            f"moyenne de {result.reference_n_points} points, "
+            f"{result.reference_period_start} → {result.reference_period_end}"
+        )
+    else:
+        period = f"données {result.reference_period_end}"
     lines = [
         f"Bydel: {result.bydel}",
-        f"Prix/m² médian du quartier: {_fmt_nok(result.median_price)} (données {result.median_period})",
+        f"Prix/m² moyen du quartier: {_fmt_nok(result.reference_price)} ({period})",
         f"Prix/m² de l'appartement: {_fmt_nok(result.price_per_sqm_input)}",
     ]
 

@@ -4,6 +4,8 @@ CLI ciblant directement les critères d'acceptation du spec (bydel inconnu,
 appel sans flags optionnels)."""
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
 import cli
@@ -39,6 +41,8 @@ def config():
             "precision_disclaimer": "Estimation grossière, ±10-15%. Ne remplace pas une évaluation professionnelle.",
             "verdict_neutral_band_pct": 3,
             "min_reliable_growth_points": 3,
+            "reference_window_months": 9,
+            "stale_data_warning_months": 6,
         },
         "bydels": [
             {"name": "Grünerløkka", "slug": "oslo-grunerlokka"},
@@ -51,8 +55,8 @@ def config():
 def bydel_data():
     return {
         "Grünerløkka": [
-            {"year_month": "2025-11", "price_per_sqm_median": 88000.0, "source": "nordvikbolig"},
-            {"year_month": "2026-01", "price_per_sqm_median": 90000.0, "source": "nordvikbolig"},
+            {"year_month": "2025-11", "price_per_sqm_avg": 88000.0, "source": "nordvikbolig"},
+            {"year_month": "2026-01", "price_per_sqm_avg": 90000.0, "source": "nordvikbolig"},
         ],
     }
 
@@ -90,9 +94,14 @@ def test_compute_adjustments_mutually_exclusive_age_rules(config):
 # evaluate_apartment - cas nominal (tous les facteurs qualitatifs fournis)
 # --------------------------------------------------------------------------
 
+FRESH = date(2026, 2, 10)  # un mois après la dernière donnée du fixture -> pas d'avertissement "datée"
+
+
 def test_evaluate_nominal_all_factors(config, bydel_data):
-    # median le plus récent = 90000 (2026-01). ascenseur+balcon => ref = 90000*1.07 = 96300.
+    # moyenne des 2 points de la fenêtre de 9 mois = (88000+90000)/2 = 89000.
+    # ascenseur+balcon => ref = 89000*1.07 = 95230.
     result = evaluate_apartment(
+        today=FRESH,
         price=85000 * 52,
         sqm=52,
         bydel="Grünerløkka",
@@ -103,12 +112,14 @@ def test_evaluate_nominal_all_factors(config, bydel_data):
         balcony=True,
         built_year=1998,
     )
-    assert result.median_price == 90000.0
-    assert result.median_period == "2026-01"
-    assert result.adjusted_reference == pytest.approx(96300.0)
+    assert result.reference_price == pytest.approx(89000.0)
+    assert result.reference_period_start == "2025-11"
+    assert result.reference_period_end == "2026-01"
+    assert result.reference_n_points == 2
+    assert result.adjusted_reference == pytest.approx(95230.0)
     assert result.price_per_sqm_input == pytest.approx(85000.0)
-    assert result.raw_delta_pct == pytest.approx((85000 - 90000) / 90000 * 100)
-    assert result.adjusted_delta_pct == pytest.approx((85000 - 96300) / 96300 * 100)
+    assert result.raw_delta_pct == pytest.approx((85000 - 89000) / 89000 * 100)
+    assert result.adjusted_delta_pct == pytest.approx((85000 - 95230) / 95230 * 100)
     assert result.verdict_label == "EN-DESSOUS DU"
     assert not result.warnings  # deux facteurs fournis -> pas d'avertissement "sans ajustement"
 
@@ -116,6 +127,8 @@ def test_evaluate_nominal_all_factors(config, bydel_data):
     assert "ascenseur +3%" in text
     assert "balcon +4%" in text
     assert "EN-DESSOUS DU" in text
+    assert "Prix/m² moyen du quartier" in text
+    assert "moyenne de 2 points, 2025-11 → 2026-01" in text
     assert config["data"]["precision_disclaimer"] in text
 
 
@@ -123,16 +136,17 @@ def test_evaluate_nominal_all_factors(config, bydel_data):
 # evaluate_apartment - aucun facteur QUALITATIF fourni. L'ajustement de
 # taille, lui, est toujours calculé (--sqm est obligatoire) : voir plus bas
 # les tests dédiés à compute_size_adjustment(). Ici sqm=52=size_reference_sqm
-# du fixture -> son effet est nul, donc adjusted_reference == median_price
+# du fixture -> son effet est nul, donc adjusted_reference == reference_price
 # quand même, par construction du fixture (pas par hasard du code).
 # --------------------------------------------------------------------------
 
 def test_evaluate_no_qualitative_factors_only_size_adjustment_applies(config, bydel_data):
     result = evaluate_apartment(
-        price=90000 * 52, sqm=52, bydel="Grünerløkka", config=config, bydel_data=bydel_data
+        price=90000 * 52, sqm=52, bydel="Grünerløkka", config=config, bydel_data=bydel_data,
+        today=FRESH,
     )
     assert [a.label for a in result.applied_adjustments] == ["taille 52m²"]
-    assert result.adjusted_reference == pytest.approx(result.median_price)
+    assert result.adjusted_reference == pytest.approx(result.reference_price)
     assert result.adjusted_delta_pct == pytest.approx(result.raw_delta_pct)
     assert any("Aucun flag qualitatif" in w for w in result.warnings)
 
@@ -219,11 +233,85 @@ def test_evaluate_way_below_market(config, bydel_data):
 
 
 def test_evaluate_within_neutral_band_is_aligned(config, bydel_data):
-    # 1% au-dessus du median, aucun ajustement -> dans la bande neutre (3%)
+    # ~2% au-dessus de la moyenne (89000), aucun ajustement -> dans la bande neutre (3%)
     result = evaluate_apartment(
         price=90900 * 52, sqm=52, bydel="Grünerløkka", config=config, bydel_data=bydel_data
     )
     assert result.verdict_label == "ALIGNÉ SUR"
+
+
+# --------------------------------------------------------------------------
+# référence = moyenne des points récents, pas le seul dernier point
+# --------------------------------------------------------------------------
+
+def test_reference_averages_recent_quarters_and_ignores_older(config):
+    data = {
+        "Bjerke": [
+            {"year_month": "2024-04", "price_per_sqm_avg": 50000.0, "source": "nordvikbolig"},  # hors fenêtre
+            {"year_month": "2025-07", "price_per_sqm_avg": 80000.0, "source": "nordvikbolig"},
+            {"year_month": "2025-10", "price_per_sqm_avg": 84000.0, "source": "nordvikbolig"},
+            {"year_month": "2026-01", "price_per_sqm_avg": 88000.0, "source": "nordvikbolig"},
+            {"year_month": "2026-04", "price_per_sqm_avg": 80000.0, "source": "nordvikbolig"},  # trimestre bruité
+        ]
+    }
+    result = evaluate_apartment(
+        price=80000 * 52, sqm=52, bydel="Bjerke", config=config, bydel_data=data,
+        today=date(2026, 5, 1),
+    )
+    assert result.reference_n_points == 4
+    assert result.reference_period_start == "2025-07"
+    assert result.reference_price == pytest.approx(83000.0)
+
+
+def test_reference_window_zero_uses_latest_point_only(config):
+    config["data"]["reference_window_months"] = 0
+    data = {
+        "Bjerke": [
+            {"year_month": "2025-10", "price_per_sqm_avg": 84000.0, "source": "nordvikbolig"},
+            {"year_month": "2026-01", "price_per_sqm_avg": 88000.0, "source": "nordvikbolig"},
+        ]
+    }
+    result = evaluate_apartment(
+        price=88000 * 52, sqm=52, bydel="Bjerke", config=config, bydel_data=data, today=FRESH,
+    )
+    assert result.reference_n_points == 1
+    assert result.reference_price == 88000.0
+    assert "(données 2026-01)" in format_evaluation(result, "x")
+
+
+# --------------------------------------------------------------------------
+# avertissement données datées
+# --------------------------------------------------------------------------
+
+def test_stale_data_warning(config, bydel_data):
+    result = evaluate_apartment(
+        price=90000 * 52, sqm=52, bydel="Grünerløkka", config=config, bydel_data=bydel_data,
+        floor=2, today=date(2026, 12, 6),
+    )
+    assert result.data_age_months == 11
+    assert any("Données datées" in w and "11 mois" in w for w in result.warnings)
+
+
+def test_no_stale_warning_for_recent_data(config, bydel_data):
+    result = evaluate_apartment(
+        price=90000 * 52, sqm=52, bydel="Grünerløkka", config=config, bydel_data=bydel_data,
+        floor=2, today=FRESH,
+    )
+    assert not any("Données datées" in w for w in result.warnings)
+
+
+# --------------------------------------------------------------------------
+# chargement CSV : nouvelle colonne + ancienne colonne `price_per_sqm_median`
+# --------------------------------------------------------------------------
+
+@pytest.mark.parametrize("column", ["price_per_sqm_avg", "price_per_sqm_median"])
+def test_load_bydel_prices_accepts_new_and_legacy_column(tmp_path, column):
+    csv_path = tmp_path / "prices.csv"
+    csv_path.write_text(
+        f"bydel,year_month,{column},source\nBjerke,2026-01,85000,nordvikbolig\n", encoding="utf-8"
+    )
+    data = data_access.load_bydel_prices(csv_path)
+    assert data["Bjerke"][0]["price_per_sqm_avg"] == 85000.0
 
 
 # --------------------------------------------------------------------------

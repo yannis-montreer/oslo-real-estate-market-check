@@ -2,6 +2,8 @@
 """Tests unitaires pour scripts/project_growth.py."""
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
 from scripts.project_growth import compute_growth_rate, format_projection, project_apartment
@@ -20,7 +22,7 @@ def config():
 
 
 def _series(*points: tuple[str, float]) -> list[dict]:
-    return [{"year_month": ym, "price_per_sqm_median": price, "source": "test"} for ym, price in points]
+    return [{"year_month": ym, "price_per_sqm_avg": price, "source": "test"} for ym, price in points]
 
 
 # --------------------------------------------------------------------------
@@ -106,6 +108,83 @@ def test_scenarios_are_monotonic(config, horizon_months):
     assert low.label == "bas" and central.label == "central" and high.label == "haut"
     assert low.price_per_sqm < central.price_per_sqm < high.price_per_sqm
     assert low.annualized_rate < central.annualized_rate < high.annualized_rate
+
+
+# --------------------------------------------------------------------------
+# régression log-linéaire : robustesse au bruit d'un point extrême
+# --------------------------------------------------------------------------
+
+def test_growth_rate_not_driven_by_a_single_noisy_endpoint():
+    # Tendance régulière à +3%/an sur 33 mois, trimestrielle, avec un premier
+    # point artificiellement bas de 8% (trimestre bruité). Un taux premier/dernier
+    # point serait gonflé de ~3 points ; la régression doit rester proche de 3%.
+    months = list(range(0, 34, 3))
+    prices = [100_000 * 1.03 ** (m / 12) for m in months]
+    prices[0] *= 0.92
+    series = _series(*[(f"{2023 + (6 + m) // 12}-{(6 + m) % 12 + 1:02d}", p) for m, p in zip(months, prices)])
+
+    growth = compute_growth_rate(series, lookback_months=36, min_reliable_points=3)
+    endpoint_rate = (prices[-1] / prices[0]) ** (12 / 33) - 1
+
+    assert endpoint_rate > 0.055  # l'ancienne méthode aurait donné ~6%
+    assert abs(growth.annualized_rate - 0.03) < abs(endpoint_rate - 0.03) / 2
+    assert growth.annualized_rate_stderr is not None and growth.annualized_rate_stderr > 0
+
+
+def test_growth_rate_handles_irregular_spacing():
+    # Croissance exacte de 10%/an, points espacés irrégulièrement (1, 7, 11 mois).
+    series = _series(
+        ("2024-01", 100_000.0),
+        ("2024-02", 100_000.0 * 1.1 ** (1 / 12)),
+        ("2024-09", 100_000.0 * 1.1 ** (8 / 12)),
+        ("2025-08", 100_000.0 * 1.1 ** (19 / 12)),
+    )
+    growth = compute_growth_rate(series, lookback_months=36, min_reliable_points=3)
+    assert growth.annualized_rate == pytest.approx(0.10, rel=1e-6)
+    assert growth.annualized_rate_stderr == pytest.approx(0.0, abs=1e-9)
+
+
+def test_growth_rate_two_points_has_no_stderr():
+    growth = compute_growth_rate(DOUBLING_24M[:2], lookback_months=36, min_reliable_points=3)
+    assert growth.annualized_rate == pytest.approx(2 ** 0.5 - 1, rel=1e-4)
+    assert growth.annualized_rate_stderr is None
+
+
+# --------------------------------------------------------------------------
+# horizon compté à partir d'aujourd'hui, pas de la dernière donnée
+# --------------------------------------------------------------------------
+
+def test_horizon_counts_from_today_not_last_data_point(config):
+    # Dernière donnée 2025-01, aujourd'hui 2025-07 -> 6 mois de retard.
+    bydel_data = {"Bjerke": DOUBLING_24M}
+    result = project_apartment(
+        bydel="Bjerke", horizon_months=12, config=config, bydel_data=bydel_data,
+        today=date(2025, 7, 15),
+    )
+    assert result.data_age_months == 6
+    assert result.extrapolation_months == 18
+    assert result.delivery_month == date(2026, 7, 1)
+
+    central = next(s for s in result.scenarios if s.label == "central")
+    expected = 200_000.0 * (2 ** 0.5) ** (18 / 12) * (1 - 0.04)
+    assert central.price_per_sqm == pytest.approx(expected, rel=1e-4)
+
+    text = format_projection(result, config["data"]["precision_disclaimer"])
+    assert "à partir d'aujourd'hui" in text
+    assert "~2026-07" in text
+    assert "extrapolation totale de 18 mois" in text
+
+
+def test_horizon_with_fresh_data_has_no_age_note(config):
+    bydel_data = {"Bjerke": DOUBLING_24M}
+    result = project_apartment(
+        bydel="Bjerke", horizon_months=12, config=config, bydel_data=bydel_data,
+        today=date(2025, 1, 20),
+    )
+    assert result.data_age_months == 0
+    assert result.extrapolation_months == 12
+    text = format_projection(result, config["data"]["precision_disclaimer"])
+    assert "extrapolation totale" not in text
 
 
 def test_project_apartment_rejects_non_positive_horizon(config):
