@@ -17,7 +17,7 @@ adjustments:
   # Formule : (size_reference_sqm / sqm) ** size_elasticity - 1 (courbe lisse,
   # pas de palier). Valeurs de depart heuristiques, PAS calibrees sur des
   # donnees reelles (on n'a pas de serie prix x taille, juste un prix/m2
-  # median par bydel) - a corriger avec vos propres comparables. Mettre
+  # moyen par bydel) - a corriger avec vos propres comparables. Mettre
   # size_elasticity a 0 desactive cet ajustement sans toucher au code.
   # Piste pour une version plus rigoureuse : SSB table 14737 ("Modell for
   # beregning av boligverdi") publie un vrai coefficient log(surface) par
@@ -35,6 +35,8 @@ data:
   precision_disclaimer: "Estimation grossière, ±10-15%. Ne remplace pas une évaluation professionnelle."
   verdict_neutral_band_pct: 3       # |ecart| < 3% -> verdict "ALIGNE" plutot que AU-DESSUS/EN-DESSOUS
   min_reliable_growth_points: 3     # en dessous, avertissement "historique limite" sur `project`
+  reference_window_months: 9        # `evaluate` moyenne les points des 9 derniers mois (~4 trimestres) au lieu du seul dernier
+  stale_data_warning_months: 6      # avertissement si la derniere donnee a plus de 6 mois
 
 # Liste fixe des bydels d'Oslo couverts, avec le slug utilise sur
 # nordvikbolig.no/prisstatistikk/oslo-fylke/<slug>. `slug: null` = bydel non

@@ -1,4 +1,4 @@
-bydel,year_month,price_per_sqm_median,source
+bydel,year_month,price_per_sqm_avg,source
 Alna,2023-07,63032,nordvikbolig
 Alna,2023-10,62184,nordvikbolig
 Alna,2024-01,67196,nordvikbolig
