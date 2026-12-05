@@ -20,6 +20,7 @@ def test_evaluate_with_all_qualitative_flags_applies_config_adjustments(capsys):
     assert "elevator +3%" in out
     assert "balcony +4%" in out
     assert "Adjusted reference" in out
+    assert "vs typical 58m²" in out  # Grünerløkka's own typical size from config.yaml
 
 
 def test_project_returns_three_scenarios_and_disclaimer(capsys):
@@ -29,6 +30,7 @@ def test_project_returns_three_scenarios_and_disclaimer(capsys):
     assert "Low scenario" in out
     assert "Central scenario" in out
     assert "High scenario" in out
+    assert "fair off-plan" in out
     assert "Rough estimate" in out
 
 

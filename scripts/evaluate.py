@@ -102,7 +102,7 @@ def compute_adjustments(
 
 
 def compute_size_adjustment(
-    adjustments_cfg: dict[str, Any], sqm: float
+    adjustments_cfg: dict[str, Any], sqm: float, reference_sqm: float | None = None
 ) -> AppliedAdjustment | None:
     """Size effect: small units sell for more per m² than large ones, almost
     everywhere. Unlike the qualitative adjustments, this one needs no
@@ -115,8 +115,16 @@ def compute_size_adjustment(
         adjustment = (size_reference_sqm / sqm) ** size_elasticity - 1
 
     `size_reference_sqm` is the "neutral" size (zero adjustment), and
-    `size_elasticity` controls the strength of the effect. These are
-    heuristic starting values, NOT statistically calibrated on our data — we
+    `size_elasticity` controls the strength of the effect.
+
+    The neutral size should be the typical size of the homes behind the
+    price reference: a bydel's average price/m² already reflects its own mix
+    of unit sizes (Sagene sells ~55 m² flats, Vestre Aker ~85 m²). So the
+    caller passes `reference_sqm`, the bydel's own typical size from
+    config.yaml (`bydels[].size_reference_sqm`); the global
+    `adjustments.size_reference_sqm` is only the fallback.
+
+    The elasticity is a heuristic starting value, NOT statistically calibrated on our data — we
     have no size information in data/bydel_prices.csv, only an average
     price/m² per bydel. SSB publishes a real empirical log(area) coefficient
     (table 14737, "Modell for beregning av boligverdi") broken down by
@@ -129,12 +137,20 @@ def compute_size_adjustment(
     (a way to disable the adjustment without touching the code: set
     `size_elasticity: 0` in config.yaml).
     """
-    reference = adjustments_cfg.get("size_reference_sqm")
+    reference = reference_sqm or adjustments_cfg.get("size_reference_sqm")
     elasticity = adjustments_cfg.get("size_elasticity")
     if not reference or not elasticity or sqm <= 0:
         return None
     pct = (reference / sqm) ** elasticity - 1
-    return AppliedAdjustment(f"size {sqm:.0f}m²", pct)
+    return AppliedAdjustment(f"size {sqm:.0f}m² vs typical {reference:.0f}m²", pct)
+
+
+def bydel_size_reference(config: dict[str, Any], bydel: str) -> float | None:
+    """Typical apartment size for `bydel` from config.yaml, or None."""
+    for entry in config.get("bydels", []):
+        if entry.get("name") == bydel:
+            return entry.get("size_reference_sqm")
+    return None
 
 
 def compute_reference_price(
@@ -205,7 +221,9 @@ def evaluate_apartment(
         built_year=built_year,
         renovated=renovated,
     )
-    size_adjustment = compute_size_adjustment(config["adjustments"], sqm)
+    size_adjustment = compute_size_adjustment(
+        config["adjustments"], sqm, bydel_size_reference(config, bydel)
+    )
     applied = ([size_adjustment] if size_adjustment is not None else []) + qualitative
     total_adjustment_pct = sum(a.pct for a in applied)
     adjusted_reference = reference_price * (1 + total_adjustment_pct)

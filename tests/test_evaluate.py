@@ -35,7 +35,11 @@ def config():
             "size_reference_sqm": 52,
             "size_elasticity": 0.20,
         },
-        "on_plan": {"discount_default": -0.04, "growth_rate_variance": 0.02},
+        "on_plan": {
+            "new_build_premium": 0.10,
+            "off_plan_risk_discount": -0.04,
+            "growth_rate_variance": 0.02,
+        },
         "data": {
             "lookback_months_for_growth": 36,
             "precision_disclaimer": "Rough estimate, ±10-15%. Not a substitute for a professional valuation.",
@@ -145,7 +149,7 @@ def test_evaluate_no_qualitative_factors_only_size_adjustment_applies(config, by
         price=90000 * 52, sqm=52, bydel="Grünerløkka", config=config, bydel_data=bydel_data,
         today=FRESH,
     )
-    assert [a.label for a in result.applied_adjustments] == ["size 52m²"]
+    assert [a.label for a in result.applied_adjustments] == ["size 52m² vs typical 52m²"]
     assert result.adjusted_reference == pytest.approx(result.reference_price)
     assert result.adjusted_delta_pct == pytest.approx(result.raw_delta_pct)
     assert any("No qualitative flag" in w for w in result.warnings)
@@ -154,7 +158,7 @@ def test_evaluate_no_qualitative_factors_only_size_adjustment_applies(config, by
     # the "Adjusted reference" line is now always shown since the size
     # adjustment (even zero here) is part of applied_adjustments
     assert "Adjusted reference" in text
-    assert "size 52m²" in text
+    assert "size 52m² vs typical 52m²" in text
 
 
 # --------------------------------------------------------------------------
@@ -193,6 +197,35 @@ def test_compute_size_adjustment_disabled_when_elasticity_zero(config):
 
 def test_compute_size_adjustment_disabled_when_config_keys_missing():
     assert compute_size_adjustment({}, sqm=30) is None
+
+
+def test_compute_size_adjustment_uses_bydel_reference_over_global(config):
+    adj = compute_size_adjustment(config["adjustments"], sqm=52, reference_sqm=85)
+    assert adj.pct == pytest.approx((85 / 52) ** 0.20 - 1)
+    assert adj.label == "size 52m² vs typical 85m²"
+
+
+def test_evaluate_uses_the_bydels_own_typical_size(config, bydel_data):
+    # Same 52 m² flat: neutral in a bydel of 52 m² flats, a clear bonus in a
+    # bydel where flats average 85 m².
+    config["bydels"][0]["size_reference_sqm"] = 85
+    result = evaluate_apartment(
+        price=90000 * 52, sqm=52, bydel="Grünerløkka", config=config, bydel_data=bydel_data,
+        today=FRESH,
+    )
+    size_adj = result.applied_adjustments[0]
+    assert size_adj.label == "size 52m² vs typical 85m²"
+    assert size_adj.pct == pytest.approx((85 / 52) ** 0.20 - 1)
+    assert result.adjusted_reference == pytest.approx(89000 * (85 / 52) ** 0.20)
+
+
+def test_evaluate_falls_back_to_global_size_reference(config, bydel_data):
+    # no size_reference_sqm on the bydel entry -> adjustments.size_reference_sqm (52)
+    result = evaluate_apartment(
+        price=90000 * 40, sqm=40, bydel="Grünerløkka", config=config, bydel_data=bydel_data,
+        today=FRESH,
+    )
+    assert result.applied_adjustments[0].label == "size 40m² vs typical 52m²"
 
 
 # --------------------------------------------------------------------------
