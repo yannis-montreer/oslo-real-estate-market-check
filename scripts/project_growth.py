@@ -1,25 +1,25 @@
 # -*- coding: utf-8 -*-
 """
-Projection pour achat sur plan (spec, "Logique métier — Partie 2").
+Projection for an off-plan purchase (spec, "Business logic — Part 2").
 
-Méthode de calcul de tendance : régression log-linéaire (moindres carrés de
-log(prix) sur le temps en mois) sur TOUS les points de la fenêtre de
-lookback, annualisée : taux = exp(12 × pente) - 1.
+Trend method: log-linear regression (least squares of log(price) against
+time in months) over ALL points in the lookback window, annualised:
+rate = exp(12 × slope) - 1.
 
-Pourquoi pas un simple taux composé premier/dernier point (version
-précédente) : les séries par bydel sont trimestrielles et bruitées (±5% d'un
-trimestre à l'autre). Un taux calculé sur deux points seulement dépend
-fortement du trimestre choisi comme départ : décaler la fenêtre d'un seul
-trimestre déplaçait le taux de 1 à 2,5 points selon le bydel, autant que la
-largeur des scénarios bas/haut. La régression utilise tous les points et
-reste correcte avec un espacement irrégulier, puisque l'abscisse est le
-nombre réel de mois écoulés (pas un index de ligne). Pas de numpy : la
-formule fermée tient en quelques lignes et se vérifie à la main.
+Why not a simple compound rate between the first and last point (the
+previous version): bydel series are quarterly and noisy (±5% from one
+quarter to the next). A rate computed from only two points depends heavily
+on which quarter is used as the start: shifting the window by a single
+quarter moved the rate by 1 to 2.5 points depending on the bydel, as much
+as the width of the low/high scenarios. The regression uses every point and
+stays correct with irregular spacing, since the x-axis is the actual number
+of elapsed months (not a row index). No numpy: the closed-form formula fits
+in a few lines and can be checked by hand.
 
-La projection part de la valeur de la droite ajustée à la date du dernier
-point (pas du dernier point brut, qui réintroduirait le bruit du dernier
-trimestre), et l'horizon est compté à partir d'AUJOURD'HUI : les mois écoulés
-entre la dernière donnée et aujourd'hui sont ajoutés à l'extrapolation.
+The projection starts from the fitted trend value at the date of the latest
+point (not the raw latest point, which would bring back the noise of the
+last quarter), and the horizon is counted from TODAY: the months elapsed
+between the latest data point and today are added to the extrapolation.
 """
 from __future__ import annotations
 
@@ -33,15 +33,15 @@ from scripts.data_access import add_months, get_price_series, months_between, pa
 
 @dataclass
 class GrowthResult:
-    annualized_rate: float | None  # None si non calculable
+    annualized_rate: float | None  # None if it cannot be computed
     n_points: int
     span_months: int
     first_point: dict[str, Any] | None
     last_point: dict[str, Any] | None
     warning: str | None
-    # Valeur de la droite de tendance à la date du dernier point (base de la projection).
+    # Value of the trend line at the date of the latest point (projection base).
     fitted_last_price: float | None = None
-    # Écart-type du taux annualisé (en fraction), None si < 3 points.
+    # Standard error of the annualised rate (as a fraction), None if < 3 points.
     annualized_rate_stderr: float | None = None
 
 
@@ -72,7 +72,7 @@ def compute_growth_rate(
 ) -> GrowthResult:
     pts = sorted(series, key=lambda p: p["year_month"])
     if not pts:
-        return GrowthResult(None, 0, 0, None, None, "Aucune donnée disponible pour ce bydel.")
+        return GrowthResult(None, 0, 0, None, None, "No data available for this bydel.")
 
     last_date = parse_year_month(pts[-1]["year_month"])
     windowed = [
@@ -83,9 +83,9 @@ def compute_growth_rate(
     if n < 2:
         return GrowthResult(
             None, n, 0, windowed[0] if windowed else None, windowed[-1] if windowed else None,
-            f"Historique insuffisant ({n} point(s) sur les {lookback_months} derniers mois) : "
-            f"impossible de calculer une tendance. Ajoutez plus d'historique dans data/bydel_prices.csv "
-            f"ou relancez scripts/fetch_data.py.",
+            f"Insufficient history ({n} point(s) over the last {lookback_months} months): "
+            f"cannot compute a trend. Add more history to data/bydel_prices.csv "
+            f"or run scripts/fetch_data.py again.",
         )
 
     first, last = windowed[0], windowed[-1]
@@ -95,7 +95,7 @@ def compute_growth_rate(
     if span_months <= 0:
         return GrowthResult(
             None, n, 0, first, last,
-            "Tous les points disponibles ont la même période : impossible de calculer une tendance.",
+            "All available points share the same period: cannot compute a trend.",
         )
 
     xs = [months_between(first_date, parse_year_month(p["year_month"])) for p in windowed]
@@ -113,14 +113,14 @@ def compute_growth_rate(
     if n >= 3:
         residual_ss = sum((y - (intercept + slope * x)) ** 2 for x, y in zip(xs, ys))
         slope_se = math.sqrt(residual_ss / (n - 2) / sxx)
-        # propagation au premier ordre : d(exp(12s))/ds = 12·exp(12s)
+        # first-order propagation: d(exp(12s))/ds = 12·exp(12s)
         stderr = 12 * math.exp(12 * slope) * slope_se
 
     warning = None
     if n < min_reliable_points:
         warning = (
-            f"Historique limité ({n} points sur {span_months} mois) : tendance à interpréter "
-            f"avec prudence, l'écart-type d'un taux calculé sur si peu de points est élevé."
+            f"Limited history ({n} points over {span_months} months): interpret the trend "
+            f"with caution, the error on a rate computed from so few points is large."
         )
 
     return GrowthResult(
@@ -137,10 +137,10 @@ def project_apartment(
     bydel_data: dict[str, list[dict[str, Any]]],
     today: date | None = None,
 ) -> ProjectionResult:
-    """`horizon_months` est compté à partir de `today` (aujourd'hui par
-    défaut), pas à partir de la dernière donnée disponible."""
+    """`horizon_months` is counted from `today` (today by default), not from
+    the latest available data point."""
     if horizon_months <= 0:
-        raise ValueError("--horizon-months doit être strictement positif.")
+        raise ValueError("--horizon-months must be strictly positive.")
 
     today = today or date.today()
     current_month = date(today.year, today.month, 1)
@@ -171,15 +171,15 @@ def project_apartment(
         def extrapolate(annual_rate: float) -> float:
             if annual_rate <= -1:
                 raise ValueError(
-                    f"Taux de croissance annualisé ({annual_rate:.1%}) implique une baisse "
-                    f"totale du marché : projection non fiable."
+                    f"Annualised growth rate ({annual_rate:.1%}) implies a total market "
+                    f"collapse: projection not reliable."
                 )
             return base_price * (1 + annual_rate) ** (extrapolation_months / 12) * (1 + discount)
 
         for label, rate in (
-            ("bas", growth.annualized_rate - variance),
+            ("low", growth.annualized_rate - variance),
             ("central", growth.annualized_rate),
-            ("haut", growth.annualized_rate + variance),
+            ("high", growth.annualized_rate + variance),
         ):
             scenarios.append(ProjectionScenario(label, rate, extrapolate(rate)))
 
@@ -217,37 +217,37 @@ def format_projection(result: ProjectionResult, precision_disclaimer: str) -> st
         f" (±{g.annualized_rate_stderr * 100:.1f} pt)" if g.annualized_rate_stderr is not None else ""
     )
     lines.append(
-        f"Tendance annualisée (régression sur {g.n_points} points, {g.span_months} mois): "
-        f"{g.annualized_rate * 100:.1f}%/an{stderr_str}"
+        f"Annualised trend (regression on {g.n_points} points, {g.span_months} months): "
+        f"{g.annualized_rate * 100:.1f}%/yr{stderr_str}"
     )
     lines.append(
-        f"Dernière donnée: {g.last_point['year_month']} "
-        f"(valeur de tendance {_fmt_nok(g.fitted_last_price)}, "
-        f"observée {_fmt_nok(g.last_point['price_per_sqm_avg'])})"
+        f"Latest data: {g.last_point['year_month']} "
+        f"(trend value {_fmt_nok(g.fitted_last_price)}, "
+        f"observed {_fmt_nok(g.last_point['price_per_sqm_avg'])})"
     )
-    horizon_line = f"Horizon: {result.horizon_months} mois à partir d'aujourd'hui"
+    horizon_line = f"Horizon: {result.horizon_months} months from today"
     if result.delivery_month is not None:
-        horizon_line += f" → livraison ~{_fmt_ym(result.delivery_month)}"
+        horizon_line += f" → delivery ~{_fmt_ym(result.delivery_month)}"
     lines.append(horizon_line)
     if result.data_age_months > 0:
         lines.append(
-            f"  (dernière donnée vieille de {result.data_age_months} mois : "
-            f"extrapolation totale de {result.extrapolation_months} mois)"
+            f"  (latest data is {result.data_age_months} months old: "
+            f"total extrapolation of {result.extrapolation_months} months)"
         )
-    lines.append(f"Décote on-plan: {result.discount * 100:.0f}%")
+    lines.append(f"Off-plan discount: {result.discount * 100:.0f}%")
     lines.append("")
-    lines.append("Projection prix/m² moyen à la livraison:")
+    lines.append("Projected average price/m² at delivery:")
     for s in result.scenarios:
-        rate_str = f"{s.annualized_rate * 100:.1f}%/an"
-        label_str = f"Scénario {s.label} ({rate_str})".ljust(32)
+        rate_str = f"{s.annualized_rate * 100:.1f}%/yr"
+        label_str = f"{s.label.capitalize()} scenario ({rate_str})".ljust(32)
         lines.append(f"  {label_str} {_fmt_nok(s.price_per_sqm)}")
 
     if g.warning:
         lines.append(f"⚠ {g.warning}")
 
     lines.append(
-        "⚠ Projection basée sur extrapolation de tendance historique. "
-        "Ne tient pas compte des taux d'intérêt futurs ni de l'offre neuve locale."
+        "⚠ Projection based on extrapolating the historical trend. "
+        "Does not account for future interest rates or new local housing supply."
     )
     lines.append(f"⚠ {precision_disclaimer}")
     return "\n".join(lines)

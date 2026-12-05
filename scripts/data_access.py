@@ -1,15 +1,15 @@
 # -*- coding: utf-8 -*-
 """
-Chargement de config.yaml et data/bydel_prices.csv, et résolution du nom de
-bydel demandé en CLI. Module partagé par evaluate.py, project_growth.py et
-cli.py — pas dans l'arborescence du spec initial, ajouté pour éviter de
-dupliquer ce chargement dans les deux scripts (voir README, section
-"Écarts par rapport au spec").
+Loading of config.yaml and data/bydel_prices.csv, plus resolution of the
+bydel name given on the command line. Shared by evaluate.py,
+project_growth.py and cli.py — not part of the original spec's file layout,
+added to avoid duplicating this loading code in both scripts (see README,
+"Deviations from the spec").
 
-Toutes les lectures de fichiers texte forcent encoding="utf-8" explicitement :
-sur Windows, l'encodage par défaut de open() n'est PAS utf-8 (souvent
-cp1252), ce qui casse sur les caractères norvégiens (Grünerløkka, Østensjø,
-Søndre Nordstrand...) sans ce paramètre.
+Every text-file read forces encoding="utf-8" explicitly: on Windows the
+default encoding of open() is NOT utf-8 (often cp1252), which breaks on
+Norwegian characters (Grünerløkka, Østensjø, Søndre Nordstrand...) without
+this parameter.
 """
 from __future__ import annotations
 
@@ -23,26 +23,26 @@ import yaml
 
 
 class UnknownBydelError(ValueError):
-    """Levée quand le bydel demandé ne fait pas partie de la liste connue."""
+    """Raised when the requested bydel is not in the known list."""
 
     def __init__(self, requested: str, available: list[str]):
         self.requested = requested
         self.available = available
         available_str = ", ".join(sorted(available))
         super().__init__(
-            f"Bydel inconnu : '{requested}'. Bydels disponibles : {available_str}"
+            f"Unknown bydel: '{requested}'. Available bydels: {available_str}"
         )
 
 
 class NoDataForBydelError(ValueError):
-    """Levée quand le bydel est valide (dans config.yaml) mais absent du CSV."""
+    """Raised when the bydel is valid (in config.yaml) but missing from the CSV."""
 
     def __init__(self, bydel: str):
         self.bydel = bydel
         super().__init__(
-            f"Bydel '{bydel}' reconnu mais aucune donnée chargée depuis "
-            f"data/bydel_prices.csv. Lancez scripts/fetch_data.py ou ajoutez "
-            f"des lignes manuellement."
+            f"Bydel '{bydel}' is known but no data was loaded from "
+            f"data/bydel_prices.csv. Run scripts/fetch_data.py or add "
+            f"rows manually."
         )
 
 
@@ -55,16 +55,16 @@ def canonical_bydel_names(config: dict[str, Any]) -> list[str]:
     return [b["name"] for b in config["bydels"]]
 
 
-# Nom de colonne du prix/m² dans data/bydel_prices.csv. La source
-# (Nordvikbolig, champ `snittKvmPris`) publie une MOYENNE (« snitt »), pas une
-# médiane : l'ancien nom `price_per_sqm_median` était trompeur. Il reste
-# accepté en lecture pour ne pas casser un CSV édité à la main.
+# Name of the price/m² column in data/bydel_prices.csv. The source
+# (Nordvikbolig, field `snittKvmPris`) publishes an AVERAGE ("snitt"), not a
+# median: the former name `price_per_sqm_median` was misleading. It is still
+# accepted when reading so that a hand-edited CSV keeps working.
 PRICE_COLUMN = "price_per_sqm_avg"
 LEGACY_PRICE_COLUMN = "price_per_sqm_median"
 
 
 def load_bydel_prices(csv_path: Path) -> dict[str, list[dict[str, Any]]]:
-    """Retourne {bydel: [ {year_month, price_per_sqm_avg, source}, ... ]}."""
+    """Return {bydel: [ {year_month, price_per_sqm_avg, source}, ... ]}."""
     data: dict[str, list[dict[str, Any]]] = {}
     with open(csv_path, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
@@ -73,7 +73,7 @@ def load_bydel_prices(csv_path: Path) -> dict[str, list[dict[str, Any]]]:
             raw_price = row.get(PRICE_COLUMN) or row.get(LEGACY_PRICE_COLUMN)
             if raw_price is None:
                 raise ValueError(
-                    f"{csv_path}: colonne '{PRICE_COLUMN}' introuvable (ligne {reader.line_num})."
+                    f"{csv_path}: column '{PRICE_COLUMN}' not found (line {reader.line_num})."
                 )
             data.setdefault(bydel, []).append(
                 {
@@ -88,9 +88,9 @@ def load_bydel_prices(csv_path: Path) -> dict[str, list[dict[str, Any]]]:
 
 
 def resolve_bydel_name(requested: str, config: dict[str, Any]) -> str:
-    """Fait correspondre `requested` (insensible à la casse) à un nom canonique.
+    """Match `requested` (case-insensitive) to a canonical name.
 
-    Lève UnknownBydelError avec la liste complète si aucune correspondance.
+    Raises UnknownBydelError with the full list if nothing matches.
     """
     available = canonical_bydel_names(config)
     requested_norm = requested.strip().lower()

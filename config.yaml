@@ -1,47 +1,47 @@
-# Configuration de oslo-market-check.
-# Tous les parametres ajustables du modele vivent ici, pas dans le code.
-# Les valeurs de depart sont des heuristiques a affiner avec l'usage reel
-# (voir README section "Limites du modele").
+# oslo-market-check configuration.
+# Every tunable model parameter lives here, not in the code.
+# Starting values are heuristics to refine through real use
+# (see README section "Model limitations").
 
 adjustments:
-  elevator: 0.03            # ascenseur present dans un immeuble >3 etages
-  balcony: 0.04              # balcon present
-  ground_floor: -0.03        # rez-de-chaussee
-  top_floor_view: 0.05       # dernier etage avec vue degagee
-  renovated_or_recent: 0.05  # renove ou construit apres 2015
-  old_no_renovation: -0.05   # avant 1960, pas de renovation mentionnee
+  elevator: 0.03            # elevator present in a building with >3 floors
+  balcony: 0.04              # balcony present
+  ground_floor: -0.03        # ground floor
+  top_floor_view: 0.05       # top floor with an open view
+  renovated_or_recent: 0.05  # renovated or built after 2015
+  old_no_renovation: -0.05   # built before 1960, no renovation mentioned
 
-  # Effet de taille : les petites surfaces se vendent plus cher au m2 que les
-  # grandes. Contrairement aux ajustements ci-dessus, pas besoin de flag CLI :
-  # --sqm est deja obligatoire, donc calcule automatiquement a chaque `evaluate`.
-  # Formule : (size_reference_sqm / sqm) ** size_elasticity - 1 (courbe lisse,
-  # pas de palier). Valeurs de depart heuristiques, PAS calibrees sur des
-  # donnees reelles (on n'a pas de serie prix x taille, juste un prix/m2
-  # moyen par bydel) - a corriger avec vos propres comparables. Mettre
-  # size_elasticity a 0 desactive cet ajustement sans toucher au code.
-  # Piste pour une version plus rigoureuse : SSB table 14737 ("Modell for
-  # beregning av boligverdi") publie un vrai coefficient log(surface) par
-  # grunnkrets/type/age - non utilise ici, demanderait une table de
-  # correspondance grunnkrets -> bydel, hors scope V1.
-  size_reference_sqm: 65      # taille "neutre" (ajustement nul)
-  size_elasticity: 0.20       # force de l'effet ; 0 = desactive
+  # Size effect: small units sell for more per m2 than large ones. Unlike the
+  # adjustments above, no CLI flag is needed: --sqm is already required, so it
+  # is computed automatically on every `evaluate`.
+  # Formula: (size_reference_sqm / sqm) ** size_elasticity - 1 (smooth curve,
+  # no steps). Heuristic starting values, NOT calibrated on real data (we have
+  # no price x size series, only an average price/m2 per bydel) - correct them
+  # with your own comparables. Setting size_elasticity to 0 disables this
+  # adjustment without touching the code.
+  # Lead for a more rigorous version: SSB table 14737 ("Modell for beregning
+  # av boligverdi") publishes a real log(area) coefficient by
+  # grunnkrets/type/age - not used here, it would need a grunnkrets -> bydel
+  # mapping table, out of scope for V1.
+  size_reference_sqm: 65      # "neutral" size (zero adjustment)
+  size_elasticity: 0.20       # strength of the effect; 0 = disabled
 
 on_plan:
-  discount_default: -0.04     # decote fixe pour incertitude neuf/sur-plan (range discute: -3% a -5%)
-  growth_rate_variance: 0.02  # +/- points de croissance annualisee pour les scenarios bas/haut
+  discount_default: -0.04     # flat discount for new-build/off-plan uncertainty (range discussed: -3% to -5%)
+  growth_rate_variance: 0.02  # +/- points of annualised growth for the low/high scenarios
 
 data:
   lookback_months_for_growth: 36
-  precision_disclaimer: "Estimation grossière, ±10-15%. Ne remplace pas une évaluation professionnelle."
-  verdict_neutral_band_pct: 3       # |ecart| < 3% -> verdict "ALIGNE" plutot que AU-DESSUS/EN-DESSOUS
-  min_reliable_growth_points: 3     # en dessous, avertissement "historique limite" sur `project`
-  reference_window_months: 9        # `evaluate` moyenne les points des 9 derniers mois (~4 trimestres) au lieu du seul dernier
-  stale_data_warning_months: 6      # avertissement si la derniere donnee a plus de 6 mois
+  precision_disclaimer: "Rough estimate, ±10-15%. Not a substitute for a professional valuation."
+  verdict_neutral_band_pct: 3       # |deviation| < 3% -> verdict "IN LINE WITH" rather than ABOVE/BELOW
+  min_reliable_growth_points: 3     # below this, `project` shows a "limited history" warning
+  reference_window_months: 9        # `evaluate` averages the points from the last 9 months (~4 quarters) instead of only the latest one
+  stale_data_warning_months: 6      # warn if the latest data point is more than 6 months old
 
-# Liste fixe des bydels d'Oslo couverts, avec le slug utilise sur
-# nordvikbolig.no/prisstatistikk/oslo-fylke/<slug>. `slug: null` = bydel non
-# decoupe individuellement par la source -> fallback documente dans
-# data/bydel_prices_meta.json (voir aussi README).
+# Fixed list of the Oslo bydels covered, with the slug used on
+# nordvikbolig.no/prisstatistikk/oslo-fylke/<slug>. `slug: null` = bydel not
+# broken out individually by the source -> fallback documented in
+# data/bydel_prices_meta.json (see also README).
 bydels:
   - name: "Frogner"
     slug: "oslo-frogner"
@@ -74,20 +74,20 @@ bydels:
   - name: "Alna"
     slug: "oslo-alna"
   - name: "Sentrum"
-    slug: null   # non couvert par Nordvikbolig -> fallback moyenne Oslo globale
+    slug: null   # not covered by Nordvikbolig -> Oslo-wide average fallback
 
-# Sources de donnees et parametres de requete pour scripts/fetch_data.py.
+# Data sources and request parameters for scripts/fetch_data.py.
 sources:
   nordvikbolig:
     page_template: "https://www.nordvikbolig.no/prisstatistikk/oslo-fylke/{slug}"
-    oslo_citywide_slug: "oslo"       # utilise pour le fallback "Sentrum"
+    oslo_citywide_slug: "oslo"       # used for the "Sentrum" fallback
     robots_txt: "https://www.nordvikbolig.no/robots.txt"
-    user_agent: "oslo-market-check-tool/1.0 (usage personnel)"
-    request_delay_seconds: 1.0       # pause polie entre requetes, pas de boucle agressive
+    user_agent: "oslo-market-check-tool/1.0 (personal use)"
+    request_delay_seconds: 1.0       # polite pause between requests, no aggressive loop
   krogsveen:
     price_page: "https://www.krogsveen.no/prisstatistikk/oslo-monthly"
     robots_txt: "https://www.krogsveen.no/robots.txt"
-    note: "Recoupement manuel uniquement en V1 - voir data/bydel_prices_meta.json"
+    note: "Manual cross-check only in V1 - see data/bydel_prices_meta.json"
   ssb:
     api_url: "https://data.ssb.no/api/v0/no/table/07221"
     table_id: "07221"
@@ -95,4 +95,4 @@ sources:
     boligtype_code: "03"         # "Blokkleiligheter"
     contents_code: "Boligindeks"
     quarters_lookback: 14
-    user_agent: "oslo-market-check-tool/1.0 (usage personnel)"
+    user_agent: "oslo-market-check-tool/1.0 (personal use)"

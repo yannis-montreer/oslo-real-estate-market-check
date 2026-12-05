@@ -1,11 +1,12 @@
 # -*- coding: utf-8 -*-
 """
-Logique de scoring pour un appartement donné (spec, "Logique métier — Partie 1").
+Scoring logic for a given apartment (spec, "Business logic — Part 1").
 
-Séparation volontaire calcul / affichage : `evaluate_apartment()` ne fait que
-des calculs sur des données déjà chargées et retourne une structure ; le
-formatage texte est dans `format_evaluation()`. Ça rend les calculs testables
-sans dépendre du CSV réel ni de la sortie console (voir tests/test_evaluate.py).
+Calculation and display are deliberately separate: `evaluate_apartment()`
+only computes on already-loaded data and returns a structure; text
+formatting lives in `format_evaluation()`. This keeps the calculations
+testable without depending on the real CSV or on console output (see
+tests/test_evaluate.py).
 """
 from __future__ import annotations
 
@@ -15,32 +16,32 @@ from typing import Any
 
 from scripts.data_access import get_price_series, months_between, parse_year_month
 
-# Écart (en %) en-deçà duquel on considère le prix "aligné" plutôt que
-# franchement au-dessus/en-dessous. Voir config.yaml: data.verdict_neutral_band_pct.
+# Deviation (in %) below which the price is considered "in line with" the
+# market rather than clearly above/below. See config.yaml: data.verdict_neutral_band_pct.
 DEFAULT_NEUTRAL_BAND_PCT = 3.0
 
-# Fenêtre (en mois, comptée depuis le dernier point) sur laquelle on moyenne
-# les points pour obtenir la référence du quartier. Voir config.yaml:
+# Window (in months, counted back from the latest point) over which points are
+# averaged to get the neighbourhood reference. See config.yaml:
 # data.reference_window_months.
 DEFAULT_REFERENCE_WINDOW_MONTHS = 9
 
-# Au-delà de cet âge (mois entre la dernière donnée et aujourd'hui), on
-# avertit que la référence est datée. Voir config.yaml: data.stale_data_warning_months.
+# Beyond this age (months between the latest data point and today), warn that
+# the reference is out of date. See config.yaml: data.stale_data_warning_months.
 DEFAULT_STALE_DATA_WARNING_MONTHS = 6
 
 
 @dataclass
 class AppliedAdjustment:
     label: str
-    pct: float  # fraction, ex. 0.03 pour +3%
+    pct: float  # fraction, e.g. 0.03 for +3%
 
 
 @dataclass
 class EvaluationResult:
     bydel: str
-    reference_price: float          # moyenne des points de la fenêtre de référence
-    reference_period_start: str     # YYYY-MM du plus ancien point moyenné
-    reference_period_end: str       # YYYY-MM du plus récent point moyenné
+    reference_price: float          # average of the points in the reference window
+    reference_period_start: str     # YYYY-MM of the oldest averaged point
+    reference_period_end: str       # YYYY-MM of the most recent averaged point
     reference_n_points: int
     reference_source: str
     price_per_sqm_input: float
@@ -65,36 +66,36 @@ def compute_adjustments(
     built_year: int | None = None,
     renovated: bool | None = None,
 ) -> list[AppliedAdjustment]:
-    """Traduit les flags qualitatifs en liste d'ajustements applicables.
+    """Turn the qualitative flags into a list of applicable adjustments.
 
-    Chaque facteur du spec devient une condition ici. Deux flags optionnels
-    (`top_floor_view`, `renovated`) s'ajoutent aux quatre nommés dans le spec
-    (`--floor`, `--elevator`, `--balcony`, `--built-year`) : sans eux, deux des
-    six règles de config.yaml (dernier étage+vue, rénové) ne seraient jamais
-    atteignables depuis la CLI. Voir README, "Écarts par rapport au spec".
+    Each factor from the spec becomes a condition here. Two optional flags
+    (`top_floor_view`, `renovated`) are added to the four named in the spec
+    (`--floor`, `--elevator`, `--balcony`, `--built-year`): without them, two
+    of the six rules in config.yaml (top floor + view, renovated) could never
+    be reached from the CLI. See README, "Deviations from the spec".
     """
     applied: list[AppliedAdjustment] = []
 
     if elevator:
-        applied.append(AppliedAdjustment("ascenseur", adjustments_cfg["elevator"]))
+        applied.append(AppliedAdjustment("elevator", adjustments_cfg["elevator"]))
     if balcony:
-        applied.append(AppliedAdjustment("balcon", adjustments_cfg["balcony"]))
+        applied.append(AppliedAdjustment("balcony", adjustments_cfg["balcony"]))
     if floor is not None and floor == 0:
-        applied.append(AppliedAdjustment("rez-de-chaussée", adjustments_cfg["ground_floor"]))
+        applied.append(AppliedAdjustment("ground floor", adjustments_cfg["ground_floor"]))
     if top_floor_view:
         applied.append(
-            AppliedAdjustment("dernier étage + vue dégagée", adjustments_cfg["top_floor_view"])
+            AppliedAdjustment("top floor + open view", adjustments_cfg["top_floor_view"])
         )
 
-    # "rénové OU construit après 2015" -> une seule des deux règles
-    # année-construction peut s'appliquer, jamais les deux à la fois.
+    # "renovated OR built after 2015" -> only one of the two build-year rules
+    # can apply, never both at once.
     if renovated or (built_year is not None and built_year > 2015):
         applied.append(
-            AppliedAdjustment("rénové/récent", adjustments_cfg["renovated_or_recent"])
+            AppliedAdjustment("renovated/recent", adjustments_cfg["renovated_or_recent"])
         )
     elif built_year is not None and built_year < 1960:
         applied.append(
-            AppliedAdjustment("ancien non rénové", adjustments_cfg["old_no_renovation"])
+            AppliedAdjustment("old, not renovated", adjustments_cfg["old_no_renovation"])
         )
 
     return applied
@@ -103,49 +104,48 @@ def compute_adjustments(
 def compute_size_adjustment(
     adjustments_cfg: dict[str, Any], sqm: float
 ) -> AppliedAdjustment | None:
-    """Effet de taille : les petites surfaces se vendent plus cher au m² que les
-    grandes, à peu près partout. Contrairement aux ajustements qualitatifs,
-    celui-ci n'a pas besoin de flag CLI dédié : --sqm est déjà obligatoire,
-    donc on le calcule systématiquement (voir README, "Écarts par rapport au
-    spec").
+    """Size effect: small units sell for more per m² than large ones, almost
+    everywhere. Unlike the qualitative adjustments, this one needs no
+    dedicated CLI flag: --sqm is already required, so it is always computed
+    (see README, "Deviations from the spec").
 
-    Courbe lisse plutôt que des paliers, pour éviter un effet de seuil
-    artificiel entre par ex. 49m² et 51m² :
+    A smooth curve rather than steps, to avoid an artificial threshold
+    between e.g. 49 m² and 51 m²:
 
-        ajustement = (size_reference_sqm / sqm) ** size_elasticity - 1
+        adjustment = (size_reference_sqm / sqm) ** size_elasticity - 1
 
-    `size_reference_sqm` est la taille "neutre" (ajustement nul), et
-    `size_elasticity` contrôle la force de l'effet. Ce sont des valeurs de
-    départ heuristiques, PAS calibrées statistiquement sur nos données — on
-    n'a aucune donnée de taille dans data/bydel_prices.csv, juste un prix/m²
-    moyen par bydel. SSB publie un vrai coefficient log(surface) empirique
-    (table 14737, "Modell for beregning av boligverdi") ventilé par
-    grunnkrets/type/âge, mais l'exploiter correctement demanderait une table
-    de correspondance grunnkrets→bydel et une lecture attentive de leur
-    modèle log-linéaire — plus de rigueur que ce que la V1 "grossière" vise.
-    Piste documentée pour une V2 plus poussée.
+    `size_reference_sqm` is the "neutral" size (zero adjustment), and
+    `size_elasticity` controls the strength of the effect. These are
+    heuristic starting values, NOT statistically calibrated on our data — we
+    have no size information in data/bydel_prices.csv, only an average
+    price/m² per bydel. SSB publishes a real empirical log(area) coefficient
+    (table 14737, "Modell for beregning av boligverdi") broken down by
+    grunnkrets/type/age, but using it properly would require a
+    grunnkrets→bydel mapping table and a careful reading of their log-linear
+    model — more rigour than this "rough" V1 aims for. Documented as a lead
+    for a more thorough V2.
 
-    Retourne None si les clés de config sont absentes ou si l'élasticité est
-    nulle (façon de désactiver l'ajustement sans toucher au code : mettre
-    `size_elasticity: 0` dans config.yaml).
+    Returns None if the config keys are missing or the elasticity is zero
+    (a way to disable the adjustment without touching the code: set
+    `size_elasticity: 0` in config.yaml).
     """
     reference = adjustments_cfg.get("size_reference_sqm")
     elasticity = adjustments_cfg.get("size_elasticity")
     if not reference or not elasticity or sqm <= 0:
         return None
     pct = (reference / sqm) ** elasticity - 1
-    return AppliedAdjustment(f"taille {sqm:.0f}m²", pct)
+    return AppliedAdjustment(f"size {sqm:.0f}m²", pct)
 
 
 def compute_reference_price(
     series: list[dict[str, Any]], window_months: int
 ) -> tuple[float, list[dict[str, Any]]]:
-    """Moyenne des points situés à `window_months` mois ou moins du dernier
-    point. Un seul trimestre bydel varie souvent de ±5% d'un point à l'autre :
-    moyenner les 3-4 derniers trimestres stabilise le verdict. La fenêtre est
-    temporelle (pas un nombre de lignes) pour rester cohérente entre les
-    séries trimestrielles (bydels) et mensuelles (fallback Sentrum).
-    Retourne (prix_moyen, points_utilisés)."""
+    """Average of the points that are `window_months` months or less before
+    the latest point. A single bydel quarter often moves ±5% from one point
+    to the next: averaging the last 3-4 quarters steadies the verdict. The
+    window is time-based (not a row count) so it behaves consistently for
+    quarterly series (bydels) and monthly ones (the Sentrum fallback).
+    Returns (average_price, points_used)."""
     pts = sorted(series, key=lambda p: p["year_month"])
     last_date = parse_year_month(pts[-1]["year_month"])
     window = [
@@ -157,8 +157,8 @@ def compute_reference_price(
 
 def _verdict_label(delta_pct: float, neutral_band_pct: float) -> str:
     if abs(delta_pct) <= neutral_band_pct:
-        return "ALIGNÉ SUR"
-    return "AU-DESSUS DU" if delta_pct > 0 else "EN-DESSOUS DU"
+        return "IN LINE WITH"
+    return "ABOVE" if delta_pct > 0 else "BELOW"
 
 
 def evaluate_apartment(
@@ -177,9 +177,9 @@ def evaluate_apartment(
     today: date | None = None,
 ) -> EvaluationResult:
     if sqm <= 0:
-        raise ValueError("La superficie (--sqm) doit être strictement positive.")
+        raise ValueError("The floor area (--sqm) must be strictly positive.")
     if price <= 0:
-        raise ValueError("Le prix (--price) doit être strictement positif.")
+        raise ValueError("The price (--price) must be strictly positive.")
 
     data_cfg = config.get("data", {})
     series = get_price_series(bydel_data, bydel)
@@ -218,21 +218,21 @@ def evaluate_apartment(
     is_fallback = "fallback" in reference_source
     if is_fallback:
         warnings.append(
-            f"'{bydel}' n'est pas découpé individuellement par la source de données. "
-            f"La moyenne Oslo globale est utilisée comme proxy (voir data/bydel_prices_meta.json)."
+            f"'{bydel}' is not broken out individually by the data source. "
+            f"The Oslo-wide average is used as a proxy (see data/bydel_prices_meta.json)."
         )
     stale_after = data_cfg.get("stale_data_warning_months", DEFAULT_STALE_DATA_WARNING_MONTHS)
     if data_age_months > stale_after:
         warnings.append(
-            f"Données datées : le point le plus récent ({latest['year_month']}) a "
-            f"{data_age_months} mois. Le marché a pu bouger depuis — relancez "
-            f"scripts/fetch_data.py si une donnée plus récente est publiée."
+            f"Stale data: the most recent point ({latest['year_month']}) is "
+            f"{data_age_months} months old. The market may have moved since — run "
+            f"scripts/fetch_data.py if newer data has been published."
         )
     if not qualitative:
         warnings.append(
-            "Aucun flag qualitatif fourni (--floor/--elevator/--balcony/--built-year/"
-            "--top-floor-view/--renovated) : seuls le prix/m² du quartier et l'ajustement "
-            "de taille automatique entrent dans la référence ci-dessous."
+            "No qualitative flag given (--floor/--elevator/--balcony/--built-year/"
+            "--top-floor-view/--renovated): only the neighbourhood price/m² and the "
+            "automatic size adjustment go into the reference below."
         )
 
     return EvaluationResult(
@@ -262,30 +262,30 @@ def _fmt_nok(value: float) -> str:
 def format_evaluation(result: EvaluationResult, precision_disclaimer: str) -> str:
     if result.reference_n_points > 1:
         period = (
-            f"moyenne de {result.reference_n_points} points, "
+            f"average of {result.reference_n_points} points, "
             f"{result.reference_period_start} → {result.reference_period_end}"
         )
     else:
-        period = f"données {result.reference_period_end}"
+        period = f"data {result.reference_period_end}"
     lines = [
         f"Bydel: {result.bydel}",
-        f"Prix/m² moyen du quartier: {_fmt_nok(result.reference_price)} ({period})",
-        f"Prix/m² de l'appartement: {_fmt_nok(result.price_per_sqm_input)}",
+        f"Neighbourhood average price/m²: {_fmt_nok(result.reference_price)} ({period})",
+        f"Apartment price/m²: {_fmt_nok(result.price_per_sqm_input)}",
     ]
 
     has_adjustments = bool(result.applied_adjustments)
     if has_adjustments:
         detail = ", ".join(f"{a.label} {a.pct * 100:+.0f}%" for a in result.applied_adjustments)
-        lines.append(f"Référence ajustée ({detail}): {_fmt_nok(result.adjusted_reference)}")
+        lines.append(f"Adjusted reference ({detail}): {_fmt_nok(result.adjusted_reference)}")
         lines.append("")
         lines.append(
-            f"Verdict: {result.verdict_label} marché ajusté, d'environ {result.adjusted_delta_pct:+.0f}%"
+            f"Verdict: {result.verdict_label} the adjusted market, by about {result.adjusted_delta_pct:+.0f}%"
         )
-        lines.append(f"(comparaison brute au quartier seul: {result.raw_delta_pct:+.0f}%)")
+        lines.append(f"(raw comparison with the neighbourhood alone: {result.raw_delta_pct:+.0f}%)")
     else:
         lines.append("")
         lines.append(
-            f"Verdict: {result.verdict_label} marché du quartier, d'environ {result.raw_delta_pct:+.0f}%"
+            f"Verdict: {result.verdict_label} the neighbourhood market, by about {result.raw_delta_pct:+.0f}%"
         )
 
     for w in result.warnings:
