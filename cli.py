@@ -93,8 +93,8 @@ def _load_context():
 
 
 def cmd_evaluate(args) -> int:
-    config, bydel_data = _load_context()
     try:
+        config, bydel_data = _load_context()
         bydel = data_access.resolve_bydel_name(args.bydel, config)
         result = evaluate.evaluate_apartment(
             price=args.price,
@@ -109,7 +109,12 @@ def cmd_evaluate(args) -> int:
             top_floor_view=args.top_floor_view,
             renovated=args.renovated,
         )
-    except (data_access.UnknownBydelError, data_access.NoDataForBydelError, ValueError) as exc:
+    except (
+        data_access.MissingDataError,
+        data_access.UnknownBydelError,
+        data_access.NoDataForBydelError,
+        ValueError,
+    ) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
@@ -119,8 +124,8 @@ def cmd_evaluate(args) -> int:
 
 
 def cmd_project(args) -> int:
-    config, bydel_data = _load_context()
     try:
+        config, bydel_data = _load_context()
         bydel = data_access.resolve_bydel_name(args.bydel, config)
         result = project_growth.project_apartment(
             bydel=bydel,
@@ -128,7 +133,12 @@ def cmd_project(args) -> int:
             config=config,
             bydel_data=bydel_data,
         )
-    except (data_access.UnknownBydelError, data_access.NoDataForBydelError, ValueError) as exc:
+    except (
+        data_access.MissingDataError,
+        data_access.UnknownBydelError,
+        data_access.NoDataForBydelError,
+        ValueError,
+    ) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 

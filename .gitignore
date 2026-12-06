@@ -3,3 +3,8 @@ __pycache__/
 .pytest_cache/
 .venv/
 *.egg-info/
+
+# Local data: downloaded by scripts/fetch_data.py, never committed.
+/data/
+# Saved results, if you ever write any to files.
+/output/

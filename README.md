@@ -23,13 +23,21 @@ python -m venv .venv
 pip install -r requirements.txt
 ```
 
-Check that everything works:
+Download the data (the repository ships code only, no data — see
+[Your data stays local](#your-data-stays-local)):
+
+```bash
+python scripts/fetch_data.py
+```
+
+Check that everything works (the tests use synthetic data in
+`tests/fixtures/`, so they also pass before the first download):
 
 ```bash
 pytest
 ```
 
-51 tests, all green at the time of delivery.
+53 tests, all green at the time of delivery.
 
 ## Usage
 
@@ -187,8 +195,24 @@ Exit code 1, clear message on stderr, never a stack trace.
 
 ## Updating the data
 
-`data/bydel_prices.csv` is populated at delivery time (2026-08-19, 216 rows
-covering the 16 bydels). To refresh:
+### Your data stays local
+
+The repository contains the engine only. Everything `fetch_data.py`
+downloads goes to `data/`, which is in `.gitignore` and is never committed:
+
+| File | Contents |
+|---|---|
+| `data/bydel_prices.csv` | Average price/m² series per bydel (Nordvikbolig) |
+| `data/ssb_oslo_index.csv` | SSB price index (macro benchmark) |
+| `data/bydel_prices_meta.json` | When each source was last fetched |
+
+Results from `evaluate` and `project` are only printed, never saved. If you
+save any to files, put them in `output/`, which is git-ignored too.
+
+Until the first download, both commands stop with "No data yet … run
+`python scripts/fetch_data.py`".
+
+### Refreshing
 
 ```bash
 python scripts/fetch_data.py
@@ -263,8 +287,22 @@ row by hand in `data/bydel_prices.csv` (simple format:
 | [Oslo kommune statistics bank, table BOL018](https://statistikkbanken.oslo.kommune.no/statbank/pxweb/no/db1/db1__Boliger%20og%20byggevirksomhet__Boligpriser/ok-bol018.px/) | Typical apartment size per bydel (one-off) | Average size (and price/m²) of apartments sold per bydel and year. 2023–2025, sales-weighted, copied into `config.yaml`. The 2025 price/m² figures agree with Nordvikbolig to within ~2% (Grünerløkka 106 252 vs 108 128, Bjerke 86 345 vs 84 838), a useful cross-check. |
 | [SSB, table 07221](https://data.ssb.no/api/v0/no/table/07221) | Macro calibration, indicative | Price index (base 2015=100), Oslo med Bærum / Blokkleiligheter (apartment blocks), quarterly. Open API, no key. |
 
-Full details, fetch dates and extraction notes in
-[`data/bydel_prices_meta.json`](data/bydel_prices_meta.json).
+Notes on the sources:
+
+- **Nordvikbolig extraction.** Data is read from
+  `props.apolloState.ROOT_QUERY["priceStatistics(...)"].indexes` in the
+  page's `__NEXT_DATA__` JSON, field `snittKvmPris` (average price per m²).
+  `robots.txt` only disallows `*/dokument/*`; the `/prisstatistikk/` pages
+  are allowed. 15 of the 16 bydels have their own page; Sentrum uses the
+  Oslo-wide page (tagged `nordvikbolig_oslo_avg_fallback` in the CSV).
+- **SSB filters.** region `001` (Oslo med Bærum), boligtype `03`
+  (Blokkleiligheter), contents `Boligindeks`, last 14 published quarters.
+- **BOL018 filters.** boligtype Blokkleilighet, 2023–2025, bydel codes 1–16
+  and 100000 (Oslo). Sentrum has few apartment sales (121 over 3 years,
+  avg 42 m²), so it uses the Oslo-wide 64.7 m² to match its Oslo-wide price
+  fallback.
+
+Fetch dates for your own copy are in `data/bydel_prices_meta.json`.
 
 ### Legal constraints respected
 
@@ -315,7 +353,7 @@ Deliberate deviations, documented here rather than left silent:
    loading of `config.yaml`/`bydel_prices.csv` and bydel name resolution,
    shared by `evaluate.py`, `project_growth.py` and `cli.py`. Avoids
    duplicating that logic in both business scripts.
-4. **`data/ssb_oslo_index.csv` added**: the spec asks to use the SSB API to
+4. **`data/ssb_oslo_index.csv` added** (downloaded, not committed): the spec asks to use the SSB API to
    "calibrate the Oslo-wide macro trend" but has no dedicated file in the
    layout. An index (base 2015) cannot share the NOK/m² schema of
    `bydel_prices.csv` without inventing an unmeasured price figure — stored
@@ -347,9 +385,9 @@ structure, disclaimer, out-of-scope items) follows the spec as written.
 
 ```
 oslo-market-check/
-├── data/
-│   ├── bydel_prices.csv        # historical average price/m² series per bydel (216 rows, 16 bydels)
-│   ├── bydel_prices_meta.json  # update dates, sources, notes
+├── data/                       # git-ignored, created by scripts/fetch_data.py
+│   ├── bydel_prices.csv        # average price/m² series per bydel (16 bydels)
+│   ├── bydel_prices_meta.json  # when each source was last fetched
 │   └── ssb_oslo_index.csv      # SSB index (macro benchmark, beyond the original spec — see above)
 ├── scripts/
 │   ├── data_access.py          # config/CSV loading, bydel resolution (beyond the original spec)
@@ -357,10 +395,12 @@ oslo-market-check/
 │   ├── evaluate.py             # scoring logic
 │   └── project_growth.py       # trend projection
 ├── tests/
-│   ├── conftest.py
+│   ├── fixtures/               # synthetic test data (not real market data)
+│   ├── conftest.py             # points the tests at tests/fixtures/
 │   ├── test_evaluate.py
 │   ├── test_project_growth.py
 │   └── test_cli.py             # end-to-end integration tests (beyond the original spec)
+├── .gitignore                  # ignores data/ and output/
 ├── cli.py                      # entry point
 ├── config.yaml                 # all tunable parameters
 ├── requirements.txt
