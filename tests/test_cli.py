@@ -17,10 +17,31 @@ def test_evaluate_with_all_qualitative_flags_applies_config_adjustments(capsys):
     )
     out = capsys.readouterr().out
     assert rc == 0
-    assert "elevator +3%" in out
-    assert "balcony +4%" in out
+    # measured effects, centred on the share of flats that have them (config.yaml)
+    assert "elevator +1%" in out
+    assert "balcony +1%" in out
+    assert "built before 2015 -7%" in out
     assert "Adjusted reference" in out
     assert "vs typical 58m²" in out  # Grünerløkka's own typical size from config.yaml
+
+
+def test_evaluate_new_flags_from_real_config(capsys):
+    rc = cli.main(
+        [
+            "evaluate", "--price", "6000000", "--sqm", "60", "--bydel", "Grünerløkka",
+            "--floor", "5", "--view", "yes", "--parking", "yes", "--built-year", "2018",
+            "--renovated", "yes",
+        ]
+    )
+    out = capsys.readouterr().out
+    assert rc == 0
+    for label in ("high floor +3%", "open view +4%", "parking +3%", "built 2015+ +24%"):
+        assert label in out
+    assert "renovated" not in out.split("Adjusted reference")[1].split(":")[0]
+    # the old flag name still works
+    assert cli.main(["evaluate", "--price", "6000000", "--sqm", "60", "--bydel", "Grünerløkka",
+                     "--top-floor-view", "yes"]) == 0
+    assert "open view +4%" in capsys.readouterr().out
 
 
 def test_project_returns_three_scenarios_and_disclaimer(capsys):

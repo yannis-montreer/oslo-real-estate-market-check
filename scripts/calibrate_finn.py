@@ -54,16 +54,15 @@ FEATURES: list[tuple[str, str, str | None, str]] = [
      "any building height (config: only buildings with >3 floors)"),
     ("balcony", "Balcony / terrace", "balcony", ""),
     ("ground_floor", "Ground floor (floor ≤ 1)", "ground_floor", "vs floors 2-4"),
-    ("high_floor", "Floor 5 or higher", None, "vs floors 2-4"),
+    ("high_floor", "Floor 5 or higher", "high_floor", "vs floors 2-4 (FINN floors count from 1)"),
     ("view", "View (FINN tag 'Utsikt')", "top_floor_view",
-     "any floor with a view (config: top floor with open view)"),
-    ("built_2015_plus", "Built 2015 or later", "renovated_or_recent",
-     "new buildings only; renovation is not in the data"),
+     "any floor with a view (--view)"),
+    ("built_2015_plus", "Built 2015 or later", "new_build", ""),
     ("built_pre_1960", "Built before 1960", "old_no_renovation",
      "all old buildings, renovated or not (config: not renovated)"),
     ("quiet", "Quiet (FINN tag 'Rolig')", None, ""),
     ("roof_terrace", "Roof terrace", None, ""),
-    ("parking", "Garage / parking", None, ""),
+    ("parking", "Garage / parking", "parking", ""),
     ("energy_ab", "Energy label A-B", None, "vs C-D"),
     ("energy_efg", "Energy label E-G", None, "vs C-D"),
     ("energy_missing", "No energy label", None, "vs C-D"),
@@ -219,7 +218,7 @@ def format_report(
             f"{lo:+.1%} … {hi:+.1%} | {share:.0%} | {cfg} | {note} |"
         )
         if key and key in adjustments:
-            suggestions.append((key, round(pct(b), 3), sig, note))
+            suggestions.append((key, round(pct(b), 3), sig, note, round(share, 2)))
 
     b, se = fit.coef[idx["log_sqm"]], fit.se[idx["log_sqm"]]
     elasticity = -b
@@ -249,12 +248,15 @@ def format_report(
         "```yaml",
         "adjustments:",
     ]
-    for key, val, sig, note in suggestions:
+    for key, val, sig, note, _ in suggestions:
         comment = "" if sig else "   # n.s."
         if note:
             comment += ("   # " if not comment else "; ") + note
         lines.append(f"  {key}: {val:+.3f}{comment}")
-    lines += [f"  size_elasticity: {elasticity:.2f}", "```", ""]
+    lines += [f"  size_elasticity: {elasticity:.2f}", "  shares:"]
+    lines += [f"    {key}: {share:.2f}" for key, *_, share in suggestions
+              if key not in ("old_no_renovation", "renovated")]
+    lines += ["```", ""]
     return "\n".join(lines)
 
 

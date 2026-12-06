@@ -50,13 +50,12 @@ python cli.py evaluate --price 4500000 --sqm 52 --bydel "Grünerløkka" \
 
 ```
 Bydel: Grünerløkka
-Neighbourhood average price/m²: 106 786 NOK (average of 4 points, 2025-07 → 2026-04)
+Neighbourhood average price/m²: 106 949 NOK (average of 4 points, 2025-10 → 2026-07)
 Apartment price/m²: 86 538 NOK
-Adjusted reference (size 52m² vs typical 58m² +2%, elevator +3%, balcony +4%): 116 619 NOK
+Adjusted reference (size 52m² vs typical 58m² +3%, elevator +1%, balcony +1%, not ground floor +1%, not high floor -1%, built before 2015 -7%): 104 360 NOK
 
-Verdict: BELOW the adjusted market, by about -26%
+Verdict: BELOW the adjusted market, by about -17%
 (raw comparison with the neighbourhood alone: -19%)
-⚠ Stale data: the most recent point (2026-04) is 8 months old. The market may have moved since — run scripts/fetch_data.py if newer data has been published.
 ⚠ Rough estimate, ±10-15%. Not a substitute for a professional valuation.
 ```
 
@@ -83,7 +82,7 @@ months old, a "Stale data" warning is shown.
 publishes an *average* price/m² ("snitt"). An average is pulled up by a few
 very expensive sales — keep that in mind in Frogner or Vestre Aker.
 
-The "size 52m² vs typical 58m² +2%" term is computed automatically (see below); the
+The "size 52m² vs typical 58m² +3%" term is computed automatically (see below); the
 qualitative flags all remain optional:
 
 ```bash
@@ -96,20 +95,34 @@ given").
 
 Flags available for `evaluate`:
 
-| Flag | Type | Effect |
-|---|---|---|
-| `--price` (required) | NOK | Asking price |
-| `--sqm` (required) | m² | Floor area — also drives the automatic size adjustment, see below |
-| `--bydel` (required) | text | Bydel name (case-insensitive) |
-| `--floor` | integer | `0` = ground floor → -3% on the reference |
-| `--elevator` | yes/no | Elevator → +3% |
-| `--balcony` | yes/no | Balcony → +4% |
-| `--built-year` | year | `>2015` → +5%; `<1960` → -5% (never both) |
-| `--top-floor-view` * | yes/no | Top floor + open view → +5% |
-| `--renovated` * | yes/no | Recently renovated → +5% (same rule as `>2015`) |
+| Flag | Type | Measured effect | Applied if yes / if no |
+|---|---|---|---|
+| `--price` (required) | NOK | Asking price | |
+| `--sqm` (required) | m² | Floor area — also drives the automatic size adjustment, see below | |
+| `--bydel` (required) | text | Bydel name (case-insensitive) | |
+| `--floor` | integer, from `0` (ground floor = Norwegian "1. etasje") | ground floor −3.8%; floor 4+ +3.8% | ground: −3.0% / +0.8%; 4+: +3.0% / −0.8% |
+| `--elevator` | yes/no | +1.6% (uncertain) | +0.8% / −0.8% |
+| `--balcony` | yes/no | +3.2% | +0.8% / −2.4% |
+| `--built-year` | year | 2015 or later +31% | +24.5% / −6.5% |
+| `--view` * | yes/no | open view, any floor, +6.2% | +3.7% / −2.5% |
+| `--parking` * | yes/no | garage / parking space +5.1% | +3.2% / −1.9% |
+| `--renovated` * | yes/no | heuristic +5%, buildings before 2015 only | +5% / 0 |
+| (built before 1960, not renovated) | | heuristic −5% | −5% / 0 |
 
 `*` = flags added beyond the four named in the original spec — see
-[Deviations from the spec](#deviations-from-the-spec).
+[Deviations from the spec](#deviations-from-the-spec). `--top-floor-view`
+still works as the old name of `--view`.
+
+**Where the numbers come from.** The measured effects come from
+`scripts/calibrate_finn.py` (1,725 FINN.no apartments, 2026-12-06 snapshot,
+each compared with an otherwise similar apartment in the same area), and
+are stored in `config.yaml` (`adjustments`). The bydel average already
+contains the usual mix of features — three flats in four have a balcony,
+one in five is a new build — so each effect is **centred** on how common
+the feature is (`adjustments.shares`): a flat *with* a balcony is only a
+little above the average flat, one *without* is clearly below it. That is
+why both "yes" and "no" move the reference, while a flag you leave out
+changes nothing.
 
 **Automatic size adjustment (not a flag, always on).** Small units sell for
 more per m² than large ones, almost everywhere — the tool corrects the
@@ -130,8 +143,8 @@ same 52 m² flat is about typical in Sagene (+1%) but small for Vestre Aker
 reference is the Oslo-wide average too. `adjustments.size_reference_sqm: 65`
 is only the fallback for a bydel without its own value.
 
-`size_elasticity: 0.20` (strength of the effect) is a heuristic starting
-value, not measured on our data (see [Model limitations](#model-limitations)).
+`size_elasticity: 0.23` (strength of the effect) is measured from the FINN
+data by `scripts/calibrate_finn.py` (95% range 0.20–0.25).
 Setting `size_elasticity: 0` disables this adjustment completely.
 
 ### Project a bydel for an off-plan purchase
@@ -296,15 +309,20 @@ row by hand in `data/bydel_prices.csv` (simple format:
 
 ## Model limitations
 
-- **The adjustments start as heuristics.** The
-  adjustment weights (`config.yaml`), the size elasticity and the new-build
-  premium are reasonable starting points, not statistically calibrated
-  coefficients. (The per-bydel typical sizes, on the other hand, are
-  measured: Oslo kommune table BOL018.)
-  `scripts/calibrate_finn.py` now measures them from FINN asking prices;
-  until you copy its values into `config.yaml`, the starting values apply.
-  Correct them as you use the tool — that is explicitly the spirit of the
+- **Most adjustments are measured, a few are still heuristics.** Floor,
+  elevator, balcony, view, parking, new build and the size elasticity come
+  from `scripts/calibrate_finn.py` (see "Where the numbers come from"
+  above). Still heuristic: `renovated` and `old_no_renovation` (FINN has
+  no renovation field), and the off-plan `new_build_premium`. The effects
+  are measured on asking prices across Oslo and centred on Oslo-wide
+  shares; a bydel's own mix can differ (Frogner has fewer new builds than
+  Bjerke). Re-run the calibration after a few weekly snapshots and correct
+  `config.yaml` as you use the tool — that is explicitly the spirit of the
   project.
+- **What no adjustment covers.** The building itself, orientation and
+  light, noise, the view from that exact flat, condition, layout. Between
+  apartments the model cannot tell apart, asking prices still spread
+  about ±19%; that is where your own judgement on a viewing comes in.
 - **A bydel is still a large area.** A premium micro-area inside a large,
   mixed bydel (e.g. Vinderen, an affluent residential area in Vestre Aker,
   which runs from Smestad to Holmenkollen) can deviate strongly from the
@@ -326,9 +344,9 @@ row by hand in `data/bydel_prices.csv` (simple format:
   — `evaluate.py` shows an explicit warning every time this bydel is used.
 - **`--elevator` does not check "building >3 floors".** The spec made the
   elevator bonus conditional on a building of more than 3 floors, but no
-  CLI flag captures the building's total height. In practice: the bonus
-  applies as soon as `--elevator yes` is given, on the assumption that the
-  user only sets it when relevant.
+  CLI flag captures the building's total height. The measured effect is an
+  average over all building heights, and small (+1.6%, not clearly
+  different from zero).
 - **Krogsveen is not scraped automatically** (see below). The cross-check
   was done only once, by hand, during development.
 - **The typical sizes per bydel are a snapshot** (2023–2025 sales, fetched
@@ -434,11 +452,14 @@ Deliberate deviations, documented here rather than left silent:
    optional as requested. Heuristic, uncalibrated starting values (see
    [Model limitations](#model-limitations); the SSB lead not pursued is
    described in `config.yaml`).
-2. **Two CLI flags added** (`--top-floor-view`, `--renovated`): without
-   them, 2 of the 6 rules in `config.yaml` (top floor + view, renovated)
-   could never be reached from the four flags named in the spec (`--floor`
-   alone doesn't say whether it is the building's top floor, nor whether
-   there is an open view).
+2. **CLI flags added** (`--view`, formerly `--top-floor-view`,
+   `--renovated`, `--parking`): without them, some rules in `config.yaml`
+   could never be reached from the four flags named in the spec. Since the
+   calibration, "renovated or built after 2015" is split into a measured
+   `new_build` (2015 or later) and a heuristic `renovated`, the view rule
+   applies on any floor (that is what the data measures), floor 4+ gets a
+   measured `high_floor` bonus, and "no" answers move the reference too
+   (centring, see "Where the numbers come from").
 3. **`scripts/data_access.py` added**, outside the original file layout:
    loading of `config.yaml`/`bydel_prices.csv` and bydel name resolution,
    shared by `evaluate.py`, `project_growth.py` and `cli.py`. Avoids
