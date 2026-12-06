@@ -11,8 +11,13 @@ from scripts import fetch_finn, finn_reference
 
 
 def _turbo_page(docs: list[dict], last_page: int = 3) -> str:
-    """Encode {"results": {"docs": [...], "metadata": {...}}} the way React
-    Router's turbo-stream does (flat array, objects as {"_<key>": <value>})."""
+    """A search page: {"results": {"docs": [...], "metadata": {...}}}."""
+    return _turbo_html({"loaderData": {"results": {"docs": docs, "metadata": {"paging": {"last": last_page}}}}})
+
+
+def _turbo_html(payload_obj: dict) -> str:
+    """Encode an object the way React Router's turbo-stream does (flat
+    array, objects as {"_<key index>": <value index>})."""
     arr: list = []
 
     def enc(v):
@@ -33,7 +38,7 @@ def _turbo_page(docs: list[dict], last_page: int = 3) -> str:
             arr.append(v)
         return i
 
-    enc({"loaderData": {"results": {"docs": docs, "metadata": {"paging": {"last": last_page}}}}})
+    enc(payload_obj)
     payload = json.dumps(json.dumps(arr))
     return f"<html><script>window.__reactRouterContext.streamController.enqueue({payload});</script></html>"
 
@@ -130,3 +135,73 @@ def test_evaluate_without_finn_data_is_unchanged(capsys, monkeypatch, tmp_path):
     rc = cli.main(["evaluate", "--price", "5350000", "--sqm", "50", "--bydel", "Grünerløkka"])
     assert rc == 0
     assert "FINN.no" not in capsys.readouterr().out
+
+
+AD_PAGE = {"loaderData": {"routes/realestate/item/homes-ad": {"objectData": {
+    "ad": {
+        "title": "Lys 3-roms", "propertyType": "Leilighet", "ownershipType": "Andel ",
+        "floor": 4, "constructionYear": 1974, "rooms": 3, "bedrooms": 2,
+        "size": {"usable": 103, "usableAreaI": 86, "usableAreaE": 4, "openArea": 2},
+        "plot": {"area": 11927, "owned": True},
+        "energyLabel": {"class": "C"},
+        "price": {"suggestion": 3_000_000, "total": 3_833_447, "collectiveDebt": 823_951,
+                  "collectiveAssets": 21_070, "salesCostSum": 9_496, "taxValue": 765_615},
+        "sharedCost": {"amount": 8474},
+        "facilities": ["Heis", "Balkong/Terrasse"],
+        "cadastres": [{"municipalityNumber": 301, "landNumber": 96, "titleNumber": 76}],
+        "contact": [{"mobile": "000 00 000"}],
+        "disposed": False,
+    },
+    "meta": {"edited": "2026-11-30T10:26+01:00", "disposed": {"label": "Solgt", "value": False}},
+}}}}
+
+
+def test_detail_row_reads_public_facts_only():
+    row = fetch_finn.detail_row(_turbo_html(AD_PAGE), "479868320", "2026-12-06")
+    assert row["floor"] == 4 and row["construction_year"] == 1974
+    assert row["bra_i"] == 86 and row["energy_label"] == "C"
+    assert row["collective_debt"] == 823_951 and row["tax_value"] == 765_615
+    assert row["ownership_type"] == "Andel"
+    assert row["facilities"] == "Heis|Balkong/Terrasse"
+    assert row["cadastre"] == "301-96-76"
+    assert row["disposed"] == "no"
+    assert set(row) == set(fetch_finn.DETAIL_FIELDS)
+    assert "000 00 000" not in json.dumps(row)  # contact details never stored
+
+
+def test_detail_row_fails_cleanly_on_unknown_page():
+    import pytest
+    with pytest.raises(fetch_finn.FinnShapeError):
+        fetch_finn.detail_row("<html></html>", "1", "2026-12-06")
+
+
+def test_details_append_and_resume(tmp_path):
+    path = tmp_path / "details.csv"
+    row = fetch_finn.detail_row(_turbo_html(AD_PAGE), "1", "2026-12-06")
+    fetch_finn.append_detail(path, row)
+    fetch_finn.append_detail(path, {**row, "finnkode": "2"})
+    assert fetch_finn.known_detail_codes(path) == {"1", "2"}
+    fetch_finn.append_detail(path, {**row, "floor": 5})  # refresh replaces, no duplicate
+    with open(path, encoding="utf-8") as f:
+        rows = list(csv.DictReader(f))
+    assert len(rows) == 2
+    assert [r["floor"] for r in rows if r["finnkode"] == "1"] == ["5"]
+
+
+def test_pause_picks_from_3_0_to_5_0_in_tenths():
+    import random
+    pause = fetch_finn.make_pause({}, random.Random(1))
+    assert pause.choices[0] == 3.0 and pause.choices[-1] == 5.0
+    assert len(pause.choices) == 21
+    slept = [pause(sleep=lambda d: None) for _ in range(2000)]
+    assert set(slept) <= set(pause.choices)
+    assert len(set(slept)) == 21  # every value can come up, not a fixed increment
+    assert all(round(d * 10) == d * 10 for d in [round(x, 1) for x in slept])
+
+
+def test_write_snapshot_with_only_keeps_other_areas(tmp_path):
+    path = tmp_path / "finn.csv"
+    a = fetch_finn.listing_to_row(DOC, "Furuset", "Alna", "2026-12-06")
+    b = {**fetch_finn.listing_to_row(DOC, "Romsås", "Grorud", "2026-12-06"), "finnkode": "456"}
+    fetch_finn.write_snapshot(path, [a, b], "2026-12-06")
+    assert fetch_finn.write_snapshot(path, [b], "2026-12-06", areas={"Romsås"}) == 2
