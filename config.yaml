@@ -121,6 +121,50 @@ sources:
     price_page: "https://www.krogsveen.no/prisstatistikk/oslo-monthly"
     robots_txt: "https://www.krogsveen.no/robots.txt"
     note: "Manual cross-check only in V1 - see README, Data sources"
+  finn:
+    # Used ONLY with FINN.no's written permission (personal, non-commercial,
+    # data kept locally, low request frequency, revocable). FINN's robots.txt
+    # prohibits crawling without such permission. See README, "Data sources".
+    search_url: "https://www.finn.no/realestate/homes/search.html"
+    property_type: "3"               # Leilighet (apartments)
+    robots_txt: "https://www.finn.no/robots.txt"
+    user_agent: "oslo-market-check-tool/1.0 (personal use, with FINN.no's written permission)"
+    request_delay_seconds: 4.0       # pause between every page request
+    max_pages_per_area: 40           # safety cap (50 listings per page)
+    min_similar_listings: 5          # below this, no "similar size" comparison
+    similar_size_tolerance: 0.20     # "similar size" = within ±20% of the m²
+    # FINN's search areas for Oslo still follow the pre-2004 bydel borders.
+    # Mapping to today's 15 bydels is approximate at the edges. Helsfyr -
+    # Sinsen was split between four bydels in 2004, so it maps to none: its
+    # listings are kept in the CSV but left out of per-bydel figures.
+    areas:
+      "1.20061.20528": {finn_name: "Bjerke", bydel: "Bjerke"}
+      "1.20061.20507": {finn_name: "Bygdøy - Frogner", bydel: "Frogner"}
+      "1.20061.20508": {finn_name: "Uranienborg - Majorstuen", bydel: "Frogner"}
+      "1.20061.20519": {finn_name: "Bøler", bydel: "Østensjø"}
+      "1.20061.20520": {finn_name: "Manglerud", bydel: "Østensjø"}
+      "1.20061.20521": {finn_name: "Østensjø", bydel: "Østensjø"}
+      "1.20061.20515": {finn_name: "Ekeberg - Bekkelaget", bydel: "Nordstrand"}
+      "1.20061.20516": {finn_name: "Nordstrand", bydel: "Nordstrand"}
+      "1.20061.20518": {finn_name: "Lambertseter", bydel: "Nordstrand"}
+      "1.20061.20524": {finn_name: "Furuset", bydel: "Alna"}
+      "1.20061.20523": {finn_name: "Hellerud", bydel: "Alna"}
+      "1.20061.20512": {finn_name: "Gamle Oslo", bydel: "Gamle Oslo"}
+      "1.20061.20529": {finn_name: "Grefsen - Kjelsås", bydel: "Nordre Aker"}
+      "1.20061.20530": {finn_name: "Sogn", bydel: "Nordre Aker"}
+      "1.20061.20527": {finn_name: "Grorud", bydel: "Grorud"}
+      "1.20061.20526": {finn_name: "Romsås", bydel: "Grorud"}
+      "1.20061.20511": {finn_name: "Grünerløkka - Sofienberg", bydel: "Grünerløkka"}
+      "1.20061.20522": {finn_name: "Helsfyr - Sinsen", bydel: null}
+      "1.20061.20532": {finn_name: "Røa", bydel: "Vestre Aker"}
+      "1.20061.20531": {finn_name: "Vinderen", bydel: "Vestre Aker"}
+      "1.20061.20533": {finn_name: "Ullern", bydel: "Ullern"}
+      "1.20061.20510": {finn_name: "Sagene - Torshov", bydel: "Sagene"}
+      "1.20061.20509": {finn_name: "St.Hanshaugen - Ullevål", bydel: "St. Hanshaugen"}
+      "1.20061.20513": {finn_name: "Sentrum", bydel: "Sentrum"}
+      "1.20061.20525": {finn_name: "Stovner", bydel: "Stovner"}
+      "1.20061.20517": {finn_name: "Søndre Nordstrand", bydel: "Søndre Nordstrand"}
+      # "1.20061.20514" Marka: forest area, no apartments, not searched.
   ssb:
     api_url: "https://data.ssb.no/api/v0/no/table/07221"
     table_id: "07221"

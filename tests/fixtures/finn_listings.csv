@@ -1,0 +1,15 @@
+fetched_date,finnkode,finn_area,bydel,address,asking_price,total_price,shared_cost_monthly,sqm,size_type,price_per_sqm_total,owner_type,bedrooms,elevator,balcony,lat,lon
+2026-01-01,1001,Grünerløkka - Sofienberg,Grünerløkka,"Testveien 1, Oslo",2000000,2000000,3000,40,size,50000,Selveier,1,no,yes,59.92,10.76
+2026-01-01,1002,Grünerløkka - Sofienberg,Grünerløkka,"Testveien 1, Oslo",2500000,2500000,3000,50,size,50000,Selveier,1,no,yes,59.92,10.76
+2026-01-01,1003,Grünerløkka - Sofienberg,Grünerløkka,"Testveien 1, Oslo",3000000,3000000,3000,60,size,50000,Selveier,1,no,yes,59.92,10.76
+2026-02-01,1004,Grünerløkka - Sofienberg,Grünerløkka,"Testveien 1, Oslo",4500000,4500000,3000,45,size,100000,Selveier,1,no,yes,59.92,10.76
+2026-02-01,1005,Grünerløkka - Sofienberg,Grünerløkka,"Testveien 1, Oslo",4992000,4992000,3000,48,size,104000,Selveier,1,no,yes,59.92,10.76
+2026-02-01,1006,Grünerløkka - Sofienberg,Grünerløkka,"Testveien 1, Oslo",5300000,5300000,3000,50,size,106000,Selveier,1,no,yes,59.92,10.76
+2026-02-01,1007,Grünerløkka - Sofienberg,Grünerløkka,"Testveien 1, Oslo",5616000,5616000,3000,52,size,108000,Selveier,1,no,yes,59.92,10.76
+2026-02-01,1008,Grünerløkka - Sofienberg,Grünerløkka,"Testveien 1, Oslo",6050000,6050000,3000,55,size,110000,Selveier,1,no,yes,59.92,10.76
+2026-02-01,1009,Grünerløkka - Sofienberg,Grünerløkka,"Testveien 1, Oslo",6496000,6496000,3000,58,size,112000,Selveier,1,no,yes,59.92,10.76
+2026-02-01,1010,Grünerløkka - Sofienberg,Grünerløkka,"Testveien 1, Oslo",7200000,7200000,3000,80,size,90000,Selveier,1,no,yes,59.92,10.76
+2026-02-01,1011,Grünerløkka - Sofienberg,Grünerløkka,"Testveien 1, Oslo",7920000,7920000,3000,90,size,88000,Selveier,1,no,yes,59.92,10.76
+2026-02-01,1012,Furuset,Alna,"Testveien 1, Oslo",4200000,4200000,3000,60,size,70000,Selveier,1,no,yes,59.92,10.76
+2026-02-01,1013,Furuset,Alna,"Testveien 1, Oslo",5040000,5040000,3000,70,size,72000,Selveier,1,no,yes,59.92,10.76
+2026-02-01,1014,Helsfyr - Sinsen,,"Testveien 1, Oslo",5700000,5700000,3000,60,size,95000,Selveier,1,no,yes,59.92,10.76

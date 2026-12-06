@@ -61,11 +61,14 @@ def test_disclaimer_present_on_every_evaluate_output(capsys):
 
 
 def test_no_request_to_forbidden_sources_in_codebase():
-    """Static guard: no reference to Finn.no or to known paywalled sites may
-    appear in the project's source code."""
+    """Static guard: no paywalled valuation site may appear in the source
+    code, and FINN.no only in scripts/fetch_finn.py, which is used with
+    FINN.no's written permission (see README, "Data sources")."""
     import pathlib
+    import re
 
-    forbidden = ["finn.no", "eiendomsverdi.no", "boligenverdi.no", "boligensverdi.no"]
+    forbidden = ["eiendomsverdi.no", "boligenverdi.no", "boligensverdi.no"]
+    finn_allowed = {"fetch_finn.py"}
     root = pathlib.Path(__file__).resolve().parent.parent
     offending = []
     for py_file in root.rglob("*.py"):
@@ -75,6 +78,9 @@ def test_no_request_to_forbidden_sources_in_codebase():
         for term in forbidden:
             if term in text:
                 offending.append((py_file, term))
+        # a FINN web address (not just the name, which output text may mention)
+        if re.search(r"(//|www\.)finn\.no", text) and py_file.name not in finn_allowed:
+            offending.append((py_file, "finn.no"))
     assert offending == []
 
 

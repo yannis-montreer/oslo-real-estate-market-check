@@ -204,6 +204,7 @@ downloads goes to `data/`, which is in `.gitignore` and is never committed:
 |---|---|
 | `data/bydel_prices.csv` | Average price/m² series per bydel (Nordvikbolig) |
 | `data/ssb_oslo_index.csv` | SSB price index (macro benchmark) |
+| `data/finn_listings.csv` | Snapshots of Oslo apartments for sale on FINN.no (`fetch_finn.py`) |
 | `data/bydel_prices_meta.json` | When each source was last fetched |
 
 Results from `evaluate` and `project` are only printed, never saved. If you
@@ -225,6 +226,19 @@ below). Useful options:
 - `--only "Bjerke"`: refresh a single bydel (quick tests)
 - `--dry-run`: fetch and print without writing anything to disk
 - `--skip-ssb`: do not refresh `data/ssb_oslo_index.csv`
+
+**FINN.no listings** (optional, separate script, needs FINN's written
+permission — see "Data sources"):
+
+```bash
+python scripts/fetch_finn.py            # all Oslo areas, ~90 pages, ~7 minutes
+python scripts/fetch_finn.py --only Bjerke --dry-run
+```
+
+Each run adds a dated snapshot to `data/finn_listings.csv` (earlier
+snapshots are kept; re-running the same day replaces that day's). Once the
+file exists, `evaluate` adds a comparison with current asking prices in the
+same bydel — see the example below. At most about once a week.
 
 The script fails *cleanly*, bydel by bydel: if the structure of a
 Nordvikbolig page changes, that bydel is reported as an error (exit code 2)
@@ -285,6 +299,7 @@ row by hand in `data/bydel_prices.csv` (simple format:
 | [Nordvikbolig](https://www.nordvikbolig.no/prisstatistikk/oslo-fylke/oslo) | Primary, scraped automatically | Average price/m² (`snittKvmPris`) per bydel + history. Data read from the JSON already embedded in each page (`__NEXT_DATA__`), no fragile table/chart parsing. |
 | [Krogsveen](https://www.krogsveen.no/prisstatistikk/oslo-monthly) | Manual cross-check only | Oslo-wide figure checked by hand on 2026-08-19: identical to Nordvikbolig (100 590 NOK/m², -0.4%/yr, 953 sales/month) — consistent, both republish the same aggregated statistics (Eiendom Norge / Eiendomsverdi AS / Finn.no). No structured data found without running the interactive chart's JS → not added to the automatic scraping, to keep it simple and reliable. |
 | [Oslo kommune statistics bank, table BOL018](https://statistikkbanken.oslo.kommune.no/statbank/pxweb/no/db1/db1__Boliger%20og%20byggevirksomhet__Boligpriser/ok-bol018.px/) | Typical apartment size per bydel (one-off) | Average size (and price/m²) of apartments sold per bydel and year. 2023–2025, sales-weighted, copied into `config.yaml`. The 2025 price/m² figures agree with Nordvikbolig to within ~2% (Grünerløkka 106 252 vs 108 128, Bjerke 86 345 vs 84 838), a useful cross-check. |
+| [FINN.no](https://www.finn.no/realestate/homes/search.html) | Current asking prices, used with **written permission** | Oslo apartments for sale: asking price, total price incl. shared debt, size, owner type, elevator/balcony, coordinates. Optional; shown by `evaluate` as an extra comparison. See the notes below. |
 | [SSB, table 07221](https://data.ssb.no/api/v0/no/table/07221) | Macro calibration, indicative | Price index (base 2015=100), Oslo med Bærum / Blokkleiligheter (apartment blocks), quarterly. Open API, no key. |
 
 Notes on the sources:
@@ -302,16 +317,36 @@ Notes on the sources:
   avg 42 m²), so it uses the Oslo-wide 64.7 m² to match its Oslo-wide price
   fallback.
 
+- **FINN.no — permission.** FINN.no's terms and robots.txt prohibit
+  automated collection without its explicit written consent. The project
+  owner obtained that consent by email for **personal, non-commercial use**:
+  public listing facts only (no seller or agent contact details), data
+  stored locally and never republished or redistributed, low request
+  frequency with pauses. The permission is revocable. **If you use this
+  code yourself, ask FINN.no for your own permission first.** Keep FINN's
+  reply next to the data, e.g. `data/finn_permission.txt` (git-ignored).
+- **FINN.no extraction.** Listings are read from the data the search page
+  embeds for its own front end (React Router turbo-stream payload in
+  `streamController.enqueue(...)`), one search per FINN area, 50 listings
+  per page, `request_delay_seconds` (4 s) between requests, robots.txt
+  checked before each one. FINN's Oslo areas follow the pre-2004 bydel
+  borders; `config.yaml` maps them to today's bydels (approximate at the
+  edges). Helsfyr - Sinsen was split between four bydels and maps to none.
+  New-build projects listed as a range of units are skipped.
+- **FINN.no figures are asking prices**, not sale prices, compared as total
+  price per m² (asking price + shared debt) so co-ops compare fairly with
+  freehold apartments. They don't change the `evaluate` verdict.
+
 Fetch dates for your own copy are in `data/bydel_prices_meta.json`.
 
 ### Legal constraints respected
 
-- No scraping of the national real-estate classifieds site (explicit
-  anti-scraping terms of service), and no bypassing of paywalls on
-  automated valuation sites.
-- Only pages of **already-aggregated**, public statistics that their
-  publishers chose to publish — never an individual listing or an
-  individual transaction record.
+- FINN.no (the national classifieds site) is used **only with its written
+  permission**, within the limits it set (see above). No bypassing of
+  paywalls on automated valuation sites.
+- Other sources: only pages of **already-aggregated**, public statistics
+  that their publishers chose to publish — never an individual transaction
+  record.
 - `robots.txt` checked **programmatically** before every request
   (`scripts/fetch_data.py::make_robot_parser`), not just documented.
 - Identifiable User-Agent: `oslo-market-check-tool/1.0 (personal use)`.
@@ -322,8 +357,8 @@ Fetch dates for your own copy are in `data/bydel_prices_meta.json`.
 
 - Kartverket/Ambita/Eiendomsverdi API integration (B2B access by
   application).
-- Scraping the national classifieds site or any site with a paywall or
-  restrictive terms of service.
+- Scraping any site with a paywall or restrictive terms of service without
+  the publisher's written permission (FINN.no is used with it, see above).
 - Web interface or dashboard.
 - Automatic real-time data updates (cron, webhook...).
 - Multi-variable hedonic regression or any ML model — V1 stays heuristic
@@ -381,17 +416,28 @@ Deliberate deviations, documented here rather than left silent:
 Everything else (file layout, CSV schema, adjustment formulas, output
 structure, disclaimer, out-of-scope items) follows the spec as written.
 
+10. **FINN.no added as a source, with written permission.** The spec ruled
+    out the national classifieds site because of its terms of service.
+    FINN.no has since granted written permission for personal,
+    non-commercial use (see "Data sources"), so `scripts/fetch_finn.py`
+    collects current asking prices and `evaluate` shows them as an extra
+    comparison. The static guard test still forbids paywalled valuation
+    sites, and allows a FINN address only in `scripts/fetch_finn.py`.
+
 ## Project structure
 
 ```
 oslo-market-check/
 ├── data/                       # git-ignored, created by scripts/fetch_data.py
 │   ├── bydel_prices.csv        # average price/m² series per bydel (16 bydels)
+│   ├── finn_listings.csv       # FINN.no snapshots (scripts/fetch_finn.py)
 │   ├── bydel_prices_meta.json  # when each source was last fetched
 │   └── ssb_oslo_index.csv      # SSB index (macro benchmark, beyond the original spec — see above)
 ├── scripts/
 │   ├── data_access.py          # config/CSV loading, bydel resolution (beyond the original spec)
 │   ├── fetch_data.py           # manual data refresh
+│   ├── fetch_finn.py           # FINN.no snapshot (with FINN's permission)
+│   ├── finn_reference.py       # compare with current FINN asking prices
 │   ├── evaluate.py             # scoring logic
 │   └── project_growth.py       # trend projection
 ├── tests/
@@ -399,6 +445,7 @@ oslo-market-check/
 │   ├── conftest.py             # points the tests at tests/fixtures/
 │   ├── test_evaluate.py
 │   ├── test_project_growth.py
+│   ├── test_finn.py
 │   └── test_cli.py             # end-to-end integration tests (beyond the original spec)
 ├── .gitignore                  # ignores data/ and output/
 ├── cli.py                      # entry point
