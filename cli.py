@@ -18,12 +18,13 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from scripts import data_access, evaluate, project_growth  # noqa: E402
+from scripts import data_access, evaluate, finn_reference, project_growth  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = PROJECT_ROOT / "config.yaml"
 CSV_PATH = PROJECT_ROOT / "data" / "bydel_prices.csv"
 SSB_CSV_PATH = PROJECT_ROOT / "data" / "ssb_oslo_index.csv"
+FINN_CSV_PATH = PROJECT_ROOT / "data" / "finn_listings.csv"
 
 
 def _yes_no(value: str) -> bool:
@@ -120,7 +121,27 @@ def cmd_evaluate(args) -> int:
 
     disclaimer = config["data"]["precision_disclaimer"]
     print(evaluate.format_evaluation(result, disclaimer))
+    _print_finn_reference(config, bydel, args.sqm, args.price)
     return 0
+
+
+def _print_finn_reference(config, bydel: str, sqm: float, price: float) -> None:
+    """Optional comparison with current FINN.no asking prices. Only shown if
+    data/finn_listings.csv exists; never makes `evaluate` fail."""
+    try:
+        rows = finn_reference.load_latest_snapshot(FINN_CSV_PATH)
+        if not rows:
+            return
+        finn_cfg = config.get("sources", {}).get("finn", {})
+        comparison = finn_reference.compare_with_listings(
+            rows, bydel, sqm,
+            tolerance=float(finn_cfg.get("similar_size_tolerance", 0.20)),
+            min_similar=int(finn_cfg.get("min_similar_listings", 5)),
+        )
+        if comparison:
+            print(finn_reference.format_comparison(comparison, price, sqm))
+    except (OSError, KeyError, ValueError):
+        return
 
 
 def cmd_project(args) -> int:
