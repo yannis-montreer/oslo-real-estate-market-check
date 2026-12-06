@@ -60,6 +60,17 @@ Verdict: BELOW the adjusted market, by about -26%
 ⚠ Rough estimate, ±10-15%. Not a substitute for a professional valuation.
 ```
 
+If `data/finn_listings.csv` exists (see `scripts/fetch_finn.py`), a
+comparison with current FINN.no asking prices follows:
+
+```
+FINN.no asking prices now (2026-12-06, 187 apartments for sale in Grünerløkka):
+  median, whole bydel:  104 867 NOK/m²
+  median, similar size (42–62 m², 74 listings): 103 654 NOK/m²
+  this apartment: 86 538 NOK/m² (-17% vs similar size)
+  Asking prices incl. shared debt, not sale prices. Indicative only, does not change the verdict above.
+```
+
 **The neighbourhood reference is an average of recent months, not the
 latest point alone.** A single quarter often moves ±5% at bydel level, so
 the tool averages every point from the last `reference_window_months: 9`
