@@ -217,6 +217,7 @@ downloads goes to `data/`, which is in `.gitignore` and is never committed:
 | `data/ssb_oslo_index.csv` | SSB price index (macro benchmark) |
 | `data/finn_listings.csv` | Snapshots of Oslo apartments for sale on FINN.no (`fetch_finn.py`) |
 | `data/finn_details.csv` | Full public details of each FINN listing, one row per listing (`fetch_finn.py`) |
+| `data/calibration_report.md` | Feature effects measured from the FINN data (`calibrate_finn.py`) |
 | `data/bydel_prices_meta.json` | When each source was last fetched |
 
 Results from `evaluate` and `project` are only printed, never saved. If you
@@ -265,6 +266,26 @@ prices in the same bydel — see the example below. Run it at most once a
 week; the owner's machine runs it from a weekly scheduled task (Saturday
 07:31).
 
+**Calibrating the adjustments** from the FINN data (no network access,
+reads the two FINN CSVs only):
+
+```bash
+python scripts/calibrate_finn.py
+```
+
+It fits a hedonic regression on the latest snapshot: log(total price per
+m²) against FINN area (26 areas), log(m²), floor, year built, elevator,
+balcony, view, parking, energy label, co-op vs freehold and a few FINN
+tags. Each coefficient is the effect of one feature compared with an
+otherwise similar apartment in the same area, with a 95% range. It prints
+the measured effects next to the current `config.yaml` values, a
+suggested `adjustments:` block, how much of the price the model leaves
+unexplained, and a held-out prediction test; the report is also saved to
+`data/calibration_report.md`. **It never edits `config.yaml`**: copy the
+values you agree with by hand. Asking prices, not sale prices: the
+*relative* effects are what is measured, the price *level* still comes
+from the sold-price statistics. Re-run it after a few weekly snapshots.
+
 The script fails *cleanly*, bydel by bydel: if the structure of a
 Nordvikbolig page changes, that bydel is reported as an error (exit code 2)
 and the others carry on — the existing CSV is never overwritten with
@@ -275,11 +296,13 @@ row by hand in `data/bydel_prices.csv` (simple format:
 
 ## Model limitations
 
-- **The adjustments are heuristics, not a hedonic regression.** The
+- **The adjustments start as heuristics.** The
   adjustment weights (`config.yaml`), the size elasticity and the new-build
   premium are reasonable starting points, not statistically calibrated
   coefficients. (The per-bydel typical sizes, on the other hand, are
   measured: Oslo kommune table BOL018.)
+  `scripts/calibrate_finn.py` now measures them from FINN asking prices;
+  until you copy its values into `config.yaml`, the starting values apply.
   Correct them as you use the tool — that is explicitly the spirit of the
   project.
 - **A bydel is still a large area.** A premium micro-area inside a large,
@@ -393,8 +416,8 @@ Fetch dates for your own copy are in `data/bydel_prices_meta.json`.
   the publisher's written permission (FINN.no is used with it, see above).
 - Web interface or dashboard.
 - Automatic real-time data updates (cron, webhook...).
-- Multi-variable hedonic regression or any ML model — V1 stays heuristic
-  and hand-tunable in `config.yaml`.
+- Any ML model, or a regression that changes `config.yaml` by itself —
+  `calibrate_finn.py` only reports, `config.yaml` stays hand-tuned.
 - Automatic scraping of Krogsveen (manual cross-check only, see above).
 
 ## Deviations from the spec
@@ -455,6 +478,10 @@ structure, disclaimer, out-of-scope items) follows the spec as written.
     collects current asking prices and `evaluate` shows them as an extra
     comparison. The static guard test still forbids paywalled valuation
     sites, and allows a FINN address only in `scripts/fetch_finn.py`.
+11. **Hedonic regression added, as a report.** The spec kept the model
+    heuristic. `scripts/calibrate_finn.py` measures the adjustments from the
+    FINN data (needs `numpy`) but only suggests values: `evaluate` still
+    uses `config.yaml` exactly as written.
 
 ## Project structure
 
@@ -471,6 +498,7 @@ oslo-market-check/
 │   ├── fetch_data.py           # manual data refresh
 │   ├── fetch_finn.py           # FINN.no snapshot (with FINN's permission)
 │   ├── finn_reference.py       # compare with current FINN asking prices
+│   ├── calibrate_finn.py       # measure the adjustments from FINN data
 │   ├── evaluate.py             # scoring logic
 │   └── project_growth.py       # trend projection
 ├── tests/
@@ -479,6 +507,7 @@ oslo-market-check/
 │   ├── test_evaluate.py
 │   ├── test_project_growth.py
 │   ├── test_finn.py
+│   ├── test_calibrate.py
 │   └── test_cli.py             # end-to-end integration tests (beyond the original spec)
 ├── .gitignore                  # ignores data/ and output/
 ├── cli.py                      # entry point
