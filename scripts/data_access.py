@@ -34,6 +34,18 @@ class UnknownBydelError(ValueError):
         )
 
 
+class MissingDataError(FileNotFoundError):
+    """Raised when the local data has not been downloaded yet. The data lives
+    in data/, is created by scripts/fetch_data.py and is never committed."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        super().__init__(
+            f"No data yet ({path} not found). Run `python scripts/fetch_data.py` "
+            f"once to download it."
+        )
+
+
 class NoDataForBydelError(ValueError):
     """Raised when the bydel is valid (in config.yaml) but missing from the CSV."""
 
@@ -64,7 +76,11 @@ LEGACY_PRICE_COLUMN = "price_per_sqm_median"
 
 
 def load_bydel_prices(csv_path: Path) -> dict[str, list[dict[str, Any]]]:
-    """Return {bydel: [ {year_month, price_per_sqm_avg, source}, ... ]}."""
+    """Return {bydel: [ {year_month, price_per_sqm_avg, source}, ... ]}.
+
+    Raises MissingDataError if the file has not been downloaded yet."""
+    if not Path(csv_path).exists():
+        raise MissingDataError(Path(csv_path))
     data: dict[str, list[dict[str, Any]]] = {}
     with open(csv_path, newline="", encoding="utf-8") as f:
         reader = csv.DictReader(f)
