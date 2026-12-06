@@ -51,8 +51,8 @@ data:
 
 # Fixed list of the Oslo bydels covered, with the slug used on
 # nordvikbolig.no/prisstatistikk/oslo-fylke/<slug>. `slug: null` = bydel not
-# broken out individually by the source -> fallback documented in
-# data/bydel_prices_meta.json (see also README).
+# broken out individually by the source -> Oslo-wide fallback, see README
+# ("Model limitations").
 #
 # size_reference_sqm = average size of the apartments (blokkleilighet) sold in
 # the bydel, 2023-2025, weighted by number of sales. Source: Oslo kommune
@@ -120,7 +120,7 @@ sources:
   krogsveen:
     price_page: "https://www.krogsveen.no/prisstatistikk/oslo-monthly"
     robots_txt: "https://www.krogsveen.no/robots.txt"
-    note: "Manual cross-check only in V1 - see data/bydel_prices_meta.json"
+    note: "Manual cross-check only in V1 - see README, Data sources"
   ssb:
     api_url: "https://data.ssb.no/api/v0/no/table/07221"
     table_id: "07221"

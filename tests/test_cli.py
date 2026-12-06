@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""End-to-end integration tests on the real config.yaml / data/*.csv
-shipped with the project — checks the spec's acceptance criteria directly
+"""End-to-end integration tests on the real config.yaml and the synthetic
+data in tests/fixtures/ (see conftest.py) — checks the spec's acceptance criteria directly
 rather than the internal logic (already covered by test_evaluate.py and
 test_project_growth.py)."""
 from __future__ import annotations
@@ -76,3 +76,29 @@ def test_no_request_to_forbidden_sources_in_codebase():
             if term in text:
                 offending.append((py_file, term))
     assert offending == []
+
+
+def test_missing_data_gives_clear_message(capsys, monkeypatch, tmp_path):
+    """Fresh clone, data not downloaded yet: a clear hint, no traceback."""
+    monkeypatch.setattr(cli, "CSV_PATH", tmp_path / "bydel_prices.csv")
+    for argv in (
+        ["evaluate", "--price", "3000000", "--sqm", "45", "--bydel", "Alna"],
+        ["project", "--bydel", "Alna", "--horizon-months", "12"],
+    ):
+        rc = cli.main(argv)
+        captured = capsys.readouterr()
+        assert rc == 1
+        assert "fetch_data.py" in captured.err
+        assert "Traceback" not in captured.err
+
+
+def test_fetch_meta_created_from_scratch(tmp_path):
+    from scripts.fetch_data import update_meta
+    import json
+
+    meta_path = tmp_path / "data" / "bydel_prices_meta.json"
+    update_meta(meta_path, "nordvikbolig", rows=10)
+    update_meta(meta_path, "ssb", quarters="2023K1-2026K2")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    assert set(meta["sources"]) == {"nordvikbolig", "ssb"}
+    assert meta["sources"]["nordvikbolig"]["rows"] == 10

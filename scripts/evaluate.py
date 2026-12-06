@@ -237,7 +237,7 @@ def evaluate_apartment(
     if is_fallback:
         warnings.append(
             f"'{bydel}' is not broken out individually by the data source. "
-            f"The Oslo-wide average is used as a proxy (see data/bydel_prices_meta.json)."
+            f"The Oslo-wide average is used as a proxy (see README, \"Model limitations\")."
         )
     stale_after = data_cfg.get("stale_data_warning_months", DEFAULT_STALE_DATA_WARNING_MONTHS)
     if data_age_months > stale_after:

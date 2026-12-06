@@ -18,7 +18,10 @@ Legal constraints respected (see spec):
     forbidden sources by name is documented in README.md rather than
     repeated here, so their names don't end up scattered across code files.
     Krogsveen is NOT scraped automatically — manual cross-check only,
-    documented in data/bydel_prices_meta.json.
+    documented in README.md ("Data sources").
+
+Everything this script writes goes to data/, which is git-ignored: the
+downloaded data stays on your computer and is never committed.
 
 What this script actually does:
   1. Fetches the Nordvikbolig page for each bydel + the Oslo-wide page
@@ -148,14 +151,17 @@ def upsert_csv_rows(csv_path: Path, new_rows: list[tuple[str, str, int, str]]) -
     return len(rows_out)
 
 
-def update_meta_last_updated(meta_path: Path) -> None:
-    if not meta_path.exists():
-        return
-    with open(meta_path, encoding="utf-8") as f:
-        meta = json.load(f)
+def update_meta(meta_path: Path, source: str, **details: Any) -> None:
+    """Record when each source was last fetched in data/bydel_prices_meta.json
+    (created if missing). Descriptions of the sources live in README.md."""
+    meta: dict[str, Any] = {}
+    if meta_path.exists():
+        with open(meta_path, encoding="utf-8") as f:
+            meta = json.load(f)
     today = date.today().isoformat()
     meta["last_updated"] = today
-    meta.setdefault("sources", {}).setdefault("nordvikbolig", {})["fetched"] = today
+    meta.setdefault("sources", {})[source] = {"fetched": today, **details}
+    meta_path.parent.mkdir(parents=True, exist_ok=True)
     with open(meta_path, "w", encoding="utf-8") as f:
         json.dump(meta, f, ensure_ascii=False, indent=2)
         f.write("\n")
@@ -302,9 +308,14 @@ def main(argv: list[str] | None = None) -> int:
     if args.dry_run:
         print(f"\n[dry-run] {len(new_rows)} rows fetched, nothing written to disk.")
     else:
+        DATA_DIR.mkdir(parents=True, exist_ok=True)
         total = upsert_csv_rows(DATA_DIR / "bydel_prices.csv", new_rows)
         print(f"\ndata/bydel_prices.csv updated ({total} rows in total).")
-        update_meta_last_updated(DATA_DIR / "bydel_prices_meta.json")
+        update_meta(
+            DATA_DIR / "bydel_prices_meta.json", "nordvikbolig",
+            url=nordvik_cfg["page_template"].format(slug=nordvik_cfg["oslo_citywide_slug"]),
+            rows=total, failed_bydels=failures,
+        )
 
     if not args.skip_ssb:
         try:
@@ -312,8 +323,14 @@ def main(argv: list[str] | None = None) -> int:
             if args.dry_run:
                 print(f"[dry-run] {len(ssb_rows)} SSB quarters fetched, nothing written.")
             else:
+                DATA_DIR.mkdir(parents=True, exist_ok=True)
                 write_ssb_csv(DATA_DIR / "ssb_oslo_index.csv", ssb_rows)
                 print(f"data/ssb_oslo_index.csv updated ({len(ssb_rows)} quarters).")
+                update_meta(
+                    DATA_DIR / "bydel_prices_meta.json", "ssb",
+                    url=config["sources"]["ssb"]["api_url"],
+                    quarters=f"{ssb_rows[0]['quarter']}-{ssb_rows[-1]['quarter']}",
+                )
         except requests.RequestException as exc:
             print(f"SSB fetch failed (non-blocking, macro benchmark only): {exc}", file=sys.stderr)
 
