@@ -57,7 +57,7 @@ class EvaluationResult:
 
 
 def compute_adjustments(
-    adjustments_cfg: dict[str, float],
+    adjustments_cfg: dict[str, Any],
     *,
     elevator: bool | None = None,
     balcony: bool | None = None,
@@ -65,38 +65,56 @@ def compute_adjustments(
     top_floor_view: bool | None = None,
     built_year: int | None = None,
     renovated: bool | None = None,
+    parking: bool | None = None,
 ) -> list[AppliedAdjustment]:
     """Turn the qualitative flags into a list of applicable adjustments.
 
-    Each factor from the spec becomes a condition here. Two optional flags
-    (`top_floor_view`, `renovated`) are added to the four named in the spec
-    (`--floor`, `--elevator`, `--balcony`, `--built-year`): without them, two
-    of the six rules in config.yaml (top floor + view, renovated) could never
-    be reached from the CLI. See README, "Deviations from the spec".
+    Each factor from the spec becomes a condition here. Optional flags
+    (`top_floor_view`, `renovated`, `parking`) are added to the four named in
+    the spec (`--floor`, `--elevator`, `--balcony`, `--built-year`). See
+    README, "Deviations from the spec". Most values in config.yaml are
+    measured from FINN data by scripts/calibrate_finn.py.
+
+    Floors count from 0 (ground floor = 0, i.e. Norwegian "1. etasje").
+
+    Centring: the bydel average price already includes the usual mix of
+    features (most Oslo flats have a balcony, about one in five is a new
+    build). So a measured effect E for a feature that a share S of flats
+    have is applied as E·(1-S) when the flat has it and -E·S when it does
+    not; an unknown flag (None) changes nothing. The shares live in
+    `adjustments.shares`; a feature without a share is applied the old way
+    (E when present, nothing when absent).
     """
+    shares = adjustments_cfg.get("shares") or {}
     applied: list[AppliedAdjustment] = []
 
-    if elevator:
-        applied.append(AppliedAdjustment("elevator", adjustments_cfg["elevator"]))
-    if balcony:
-        applied.append(AppliedAdjustment("balcony", adjustments_cfg["balcony"]))
-    if floor is not None and floor == 0:
-        applied.append(AppliedAdjustment("ground floor", adjustments_cfg["ground_floor"]))
-    if top_floor_view:
-        applied.append(
-            AppliedAdjustment("top floor + open view", adjustments_cfg["top_floor_view"])
-        )
+    def rule(key: str, present: bool | None, label_yes: str, label_no: str) -> None:
+        if present is None or key not in adjustments_cfg:
+            return
+        effect, share = adjustments_cfg[key], shares.get(key, 0.0)
+        pct = effect * (1 - share) if present else -effect * share
+        if pct:
+            applied.append(AppliedAdjustment(label_yes if present else label_no, pct))
 
-    # "renovated OR built after 2015" -> only one of the two build-year rules
-    # can apply, never both at once.
-    if renovated or (built_year is not None and built_year > 2015):
-        applied.append(
-            AppliedAdjustment("renovated/recent", adjustments_cfg["renovated_or_recent"])
-        )
-    elif built_year is not None and built_year < 1960:
-        applied.append(
-            AppliedAdjustment("old, not renovated", adjustments_cfg["old_no_renovation"])
-        )
+    rule("elevator", elevator, "elevator", "no elevator")
+    rule("balcony", balcony, "balcony", "no balcony")
+    rule("ground_floor", None if floor is None else floor <= 0, "ground floor", "not ground floor")
+    # Measured on FINN's floor 5+ (counted from 1), i.e. floor 4+ here.
+    rule("high_floor", None if floor is None else floor >= 4, "high floor", "not high floor")
+    rule("top_floor_view", top_floor_view, "open view", "no view")
+    rule("parking", parking, "parking", "no parking")
+
+    # Building age / condition. A building from 2015 or later gets the
+    # (measured) new-build premium, any older known year its centred
+    # counterpart. Renovation and "old, not renovated" are heuristics without
+    # a share, and only apply to buildings before 2015.
+    new_build = None if built_year is None else built_year >= 2015
+    rule("new_build", new_build, "built 2015+", "built before 2015")
+    if not new_build:
+        if renovated:
+            rule("renovated", True, "renovated", "")
+        elif built_year is not None and built_year < 1960:
+            rule("old_no_renovation", True, "old, not renovated", "")
 
     return applied
 
@@ -190,6 +208,7 @@ def evaluate_apartment(
     built_year: int | None = None,
     top_floor_view: bool | None = None,
     renovated: bool | None = None,
+    parking: bool | None = None,
     today: date | None = None,
 ) -> EvaluationResult:
     if sqm <= 0:
@@ -220,6 +239,7 @@ def evaluate_apartment(
         top_floor_view=top_floor_view,
         built_year=built_year,
         renovated=renovated,
+        parking=parking,
     )
     size_adjustment = compute_size_adjustment(
         config["adjustments"], sqm, bydel_size_reference(config, bydel)
@@ -249,7 +269,7 @@ def evaluate_apartment(
     if not qualitative:
         warnings.append(
             "No qualitative flag given (--floor/--elevator/--balcony/--built-year/"
-            "--top-floor-view/--renovated): only the neighbourhood price/m² and the "
+            "--view/--renovated/--parking): only the neighbourhood price/m² and the "
             "automatic size adjustment go into the reference below."
         )
 

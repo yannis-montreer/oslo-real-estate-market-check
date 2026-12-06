@@ -25,8 +25,11 @@ def config():
             "elevator": 0.03,
             "balcony": 0.04,
             "ground_floor": -0.03,
+            "high_floor": 0.04,
             "top_floor_view": 0.05,
-            "renovated_or_recent": 0.05,
+            "parking": 0.05,
+            "new_build": 0.30,
+            "renovated": 0.05,
             "old_no_renovation": -0.05,
             # equal to the sqm used in most tests below -> zero size adjustment
             # by default, so the numeric assertions don't all need
@@ -86,15 +89,43 @@ def test_compute_adjustments_none_provided(config):
 
 
 def test_compute_adjustments_mutually_exclusive_age_rules(config):
-    # built after 2015 -> bonus, never the "old" penalty at the same time
-    applied = compute_adjustments(config["adjustments"], built_year=2020)
-    assert [a.label for a in applied] == ["renovated/recent"]
+    adj = config["adjustments"]
+    # 2015 or later -> new-build premium, even if also flagged renovated
+    applied = compute_adjustments(adj, built_year=2015, renovated=True)
+    assert [(a.label, a.pct) for a in applied] == [("built 2015+", 0.30)]
 
-    applied = compute_adjustments(config["adjustments"], built_year=1950)
+    # renovated older building -> renovation bonus, never the "old" penalty
+    applied = compute_adjustments(adj, built_year=1950, renovated=True)
+    assert [(a.label, a.pct) for a in applied] == [("renovated", 0.05)]
+    applied = compute_adjustments(adj, renovated=True)
+    assert [a.label for a in applied] == ["renovated"]
+
+    applied = compute_adjustments(adj, built_year=1950)
     assert [a.label for a in applied] == ["old, not renovated"]
 
     # in between -> nothing
-    assert compute_adjustments(config["adjustments"], built_year=1998) == []
+    assert compute_adjustments(adj, built_year=1998) == []
+    assert compute_adjustments(adj, built_year=2014) == []
+
+
+def test_compute_adjustments_floors(config):
+    adj = config["adjustments"]
+    labels = lambda f: [a.label for a in compute_adjustments(adj, floor=f)]
+    assert labels(0) == ["ground floor"]
+    assert labels(-1) == ["ground floor"]          # basement counts as ground
+    assert labels(1) == labels(3) == []
+    assert labels(4) == labels(9) == ["high floor"]
+
+
+def test_compute_adjustments_view_and_parking(config):
+    applied = compute_adjustments(config["adjustments"], top_floor_view=True, parking=True)
+    assert [(a.label, a.pct) for a in applied] == [("open view", 0.05), ("parking", 0.05)]
+    assert compute_adjustments(config["adjustments"], parking=False) == []
+
+
+def test_compute_adjustments_old_config_without_new_keys(config):
+    adj = {k: v for k, v in config["adjustments"].items() if k not in ("high_floor", "parking")}
+    assert compute_adjustments(adj, floor=6, parking=True) == []
 
 
 # --------------------------------------------------------------------------
@@ -367,3 +398,26 @@ def test_cli_evaluate_unknown_bydel_clean_error_no_traceback(capsys):
     assert "Unknown bydel" in captured.err
     assert "Available" in captured.err
     assert "Traceback" not in captured.err
+
+
+def test_compute_adjustments_centred_on_shares(config):
+    adj = {**config["adjustments"], "shares": {"balcony": 0.75, "new_build": 0.20}}
+    # has it -> effect x (1 - share); lacks it -> -effect x share; unknown -> nothing
+    [a] = compute_adjustments(adj, balcony=True)
+    assert (a.label, a.pct) == ("balcony", pytest.approx(0.04 * 0.25))
+    [a] = compute_adjustments(adj, balcony=False)
+    assert (a.label, a.pct) == ("no balcony", pytest.approx(-0.04 * 0.75))
+    assert compute_adjustments(adj, balcony=None) == []
+    # keys without a share keep the old behaviour
+    assert compute_adjustments(adj, elevator=False) == []
+    [a] = compute_adjustments(adj, elevator=True)
+    assert a.pct == pytest.approx(0.03)
+    # building age
+    [a] = compute_adjustments(adj, built_year=2020)
+    assert (a.label, a.pct) == ("built 2015+", pytest.approx(0.30 * 0.80))
+    [a] = compute_adjustments(adj, built_year=1998)
+    assert (a.label, a.pct) == ("built before 2015", pytest.approx(-0.30 * 0.20))
+    labels = [a.label for a in compute_adjustments(adj, built_year=1950, renovated=True)]
+    assert labels == ["built before 2015", "renovated"]
+    labels = [a.label for a in compute_adjustments(adj, built_year=1950)]
+    assert labels == ["built before 2015", "old, not renovated"]
