@@ -216,6 +216,7 @@ downloads goes to `data/`, which is in `.gitignore` and is never committed:
 | `data/bydel_prices.csv` | Average price/m² series per bydel (Nordvikbolig) |
 | `data/ssb_oslo_index.csv` | SSB price index (macro benchmark) |
 | `data/finn_listings.csv` | Snapshots of Oslo apartments for sale on FINN.no (`fetch_finn.py`) |
+| `data/finn_details.csv` | Full public details of each FINN listing, one row per listing (`fetch_finn.py`) |
 | `data/bydel_prices_meta.json` | When each source was last fetched |
 
 Results from `evaluate` and `project` are only printed, never saved. If you
@@ -242,14 +243,27 @@ below). Useful options:
 permission — see "Data sources"):
 
 ```bash
-python scripts/fetch_finn.py            # all Oslo areas, ~90 pages, ~7 minutes
+python scripts/fetch_finn.py                  # snapshot + details of new listings
+python scripts/fetch_finn.py --no-details     # snapshot only, ~90 pages, ~7 minutes
 python scripts/fetch_finn.py --only Bjerke --dry-run
+python scripts/fetch_finn.py --refresh-details  # refetch details of every listing
 ```
 
 Each run adds a dated snapshot to `data/finn_listings.csv` (earlier
-snapshots are kept; re-running the same day replaces that day's). Once the
-file exists, `evaluate` adds a comparison with current asking prices in the
-same bydel — see the example below. At most about once a week.
+snapshots are kept; re-running the same day replaces that day's, or only
+that area's with `--only`). It then opens the page of every listing not yet
+in `data/finn_details.csv` and stores its facts: floor, year built, BRA /
+BRA-i / BRA-e / balcony area, rooms, bedrooms, energy label, shared debt
+and assets, tax value, sale costs, monthly shared costs, plot, facilities,
+property ID (municipality-gnr-bnr-snr), sold flag. Details are saved one
+listing at a time, so an interrupted run resumes where it stopped. The first
+run fetches every current listing (~2,000 pages, ~2¼ hours); later runs only
+new listings (a few hundred a week, ~30–40 minutes).
+
+Once the snapshot exists, `evaluate` adds a comparison with current asking
+prices in the same bydel — see the example below. Run it at most once a
+week; the owner's machine runs it from a weekly scheduled task (Saturday
+07:31).
 
 The script fails *cleanly*, bydel by bydel: if the structure of a
 Nordvikbolig page changes, that bydel is reported as an error (exit code 2)
@@ -339,8 +353,14 @@ Notes on the sources:
 - **FINN.no extraction.** Listings are read from the data the search page
   embeds for its own front end (React Router turbo-stream payload in
   `streamController.enqueue(...)`), one search per FINN area, 50 listings
-  per page, `request_delay_seconds` (4 s) between requests, robots.txt
-  checked before each one. FINN's Oslo areas follow the pre-2004 bydel
+  per page. Before **every** request (search or listing page) the script
+  pauses for a duration picked at random from 3.0, 3.1 … 5.0 s
+  (`delay_min_seconds` / `delay_max_seconds` / `delay_step_seconds`), and
+  checks robots.txt. User-Agent: `oslo market price test and dev (v1) -
+  approved`. After 10 failures in a row the run stops instead of insisting.
+  Listing pages: only the facts listed above are read — never the seller or
+  agent contact details, descriptions or images. FINN doesn't show final
+  sale prices on its pages, only a "sold" flag. FINN's Oslo areas follow the pre-2004 bydel
   borders; `config.yaml` maps them to today's bydels (approximate at the
   edges). Helsfyr - Sinsen was split between four bydels and maps to none.
   New-build projects listed as a range of units are skipped.
@@ -360,7 +380,8 @@ Fetch dates for your own copy are in `data/bydel_prices_meta.json`.
   record.
 - `robots.txt` checked **programmatically** before every request
   (`scripts/fetch_data.py::make_robot_parser`), not just documented.
-- Identifiable User-Agent: `oslo-market-check-tool/1.0 (personal use)`.
+- Identifiable User-Agent: `oslo-market-check-tool/1.0 (personal use)`;
+  for FINN.no, `oslo market price test and dev (v1) - approved`.
 - Low frequency: one request per target page, a pause between each, the
   whole script meant to run at most once a month, by hand.
 
@@ -442,6 +463,7 @@ oslo-market-check/
 ├── data/                       # git-ignored, created by scripts/fetch_data.py
 │   ├── bydel_prices.csv        # average price/m² series per bydel (16 bydels)
 │   ├── finn_listings.csv       # FINN.no snapshots (scripts/fetch_finn.py)
+│   ├── finn_details.csv        # FINN.no listing details, one row per listing
 │   ├── bydel_prices_meta.json  # when each source was last fetched
 │   └── ssb_oslo_index.csv      # SSB index (macro benchmark, beyond the original spec — see above)
 ├── scripts/

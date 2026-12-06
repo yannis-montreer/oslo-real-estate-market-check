@@ -128,8 +128,13 @@ sources:
     search_url: "https://www.finn.no/realestate/homes/search.html"
     property_type: "3"               # Leilighet (apartments)
     robots_txt: "https://www.finn.no/robots.txt"
-    user_agent: "oslo-market-check-tool/1.0 (personal use, with FINN.no's written permission)"
-    request_delay_seconds: 4.0       # pause between every page request
+    ad_url: "https://www.finn.no/realestate/homes/ad.html"
+    user_agent: "oslo market price test and dev (v1) - approved"
+    # Pause before every request: picked at random from 3.0, 3.1 ... 5.0 s.
+    delay_min_seconds: 3.0
+    delay_max_seconds: 5.0
+    delay_step_seconds: 0.1
+    max_consecutive_failures: 10     # stop the run if FINN keeps refusing
     max_pages_per_area: 40           # safety cap (50 listings per page)
     min_similar_listings: 5          # below this, no "similar size" comparison
     similar_size_tolerance: 0.20     # "similar size" = within ±20% of the m²
