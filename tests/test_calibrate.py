@@ -116,7 +116,8 @@ def test_cross_validation_beats_area_median(tmp_path):
 def test_main_writes_report(tmp_path, capsys):
     lp, dp = _files(tmp_path)
     out = tmp_path / "report.md"
-    assert cal.main(["--listings", str(lp), "--details", str(dp), "--out", str(out)]) == 0
+    assert cal.main(["--listings", str(lp), "--details", str(dp), "--out", str(out),
+                     "--noise", str(tmp_path / "no_noise.csv")]) == 0
     text = out.read_text(encoding="utf-8")
     assert "| Balcony / terrace |" in text and "```yaml" in text
     balcony = float(re.search(r"^  balcony: ([+-][\d.]+)", text, re.M).group(1))
@@ -129,7 +130,8 @@ def test_main_writes_report(tmp_path, capsys):
 def test_main_refuses_too_little_data(tmp_path, capsys):
     lp, dp = _files(tmp_path, n=50)
     assert cal.main(["--listings", str(lp), "--details", str(dp),
-                     "--out", str(tmp_path / "r.md")]) == 1
+                     "--out", str(tmp_path / "r.md"),
+                     "--noise", str(tmp_path / "no_noise.csv")]) == 1
     assert "too few" in capsys.readouterr().err
 
 
@@ -137,3 +139,55 @@ def test_main_missing_files(tmp_path, capsys):
     assert cal.main(["--listings", str(tmp_path / "nope.csv"),
                      "--details", str(tmp_path / "nope2.csv")]) == 1
     assert "fetch_finn.py" in capsys.readouterr().err
+
+
+def _with_noise(tmp_path, n=600, effect=-0.06, seed=2):
+    """Synthetic data plus a noise file: apartments at >= 65 dB are priced
+    `effect` (log points) lower; one apartment has no noise lookup."""
+    listings, details = _synthetic(n)
+    rng = random.Random(seed)
+    noise_rows = []
+    for i, r in enumerate(listings):
+        r["lat"], r["lon"] = f"{59.9 + i / 1e4:.4f}", "10.7500"
+        if r["finnkode"] == listings[1]["finnkode"]:
+            continue                                  # no lookup -> left out
+        lden = rng.choice([0, 0, 55, 60, 65, 70])
+        if lden >= 65:
+            r["price_per_sqm_total"] = round(int(r["price_per_sqm_total"]) * math.exp(effect))
+        noise_rows.append({"lat": r["lat"], "lon": r["lon"], "lden_db": lden,
+                           "fetched_date": "2026-02-02"})
+    lp, dp, npath = tmp_path / "l.csv", tmp_path / "d.csv", tmp_path / "noise.csv"
+    _write(lp, LISTING_FIELDS, listings)
+    _write(dp, DETAIL_FIELDS, details)
+    _write(npath, ["lat", "lon", "lden_db", "fetched_date"], noise_rows)
+    return lp, dp, npath, listings[1]["finnkode"]
+
+
+def test_noise_features_measured(tmp_path):
+    lp, dp, npath, skipped = _with_noise(tmp_path)
+    noise = cal.load_noise(npath)
+    data = cal.build_dataset(cal.latest_rows(lp), cal.load_details(dp), noise)
+    assert skipped not in {r["finnkode"] for r in data}
+    assert {r["noise_55"] + r["noise_65"] for r in data} == {0, 1}
+    X, y, names = cal.design_matrix(data)
+    fit = cal.fit_ols(X, y)
+    assert abs(fit.coef[names.index("noise_65")] - (-0.06)) < 0.02
+    assert abs(fit.coef[names.index("noise_55")]) < 0.02
+
+
+def test_main_reports_noise_when_file_exists(tmp_path):
+    lp, dp, npath, _ = _with_noise(tmp_path)
+    out = tmp_path / "report.md"
+    assert cal.main(["--listings", str(lp), "--details", str(dp), "--out", str(out),
+                     "--noise", str(npath)]) == 0
+    text = out.read_text(encoding="utf-8")
+    assert "| Road noise 65 dB or more |" in text
+    assert re.search(r"^  road_noise_65: -0\.0[4-8]", text, re.M)
+
+
+def test_no_noise_file_means_no_noise_features(tmp_path):
+    assert cal.load_noise(tmp_path / "missing.csv") is None
+    lp, dp = _files(tmp_path)
+    data = cal.build_dataset(cal.latest_rows(lp), cal.load_details(dp))
+    assert "noise_65" not in data[0]
+    assert cal.active_features(data) == cal.FEATURES

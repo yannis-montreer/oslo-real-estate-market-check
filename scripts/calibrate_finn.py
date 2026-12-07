@@ -42,6 +42,7 @@ LISTINGS_CSV = PROJECT_ROOT / "data" / "finn_listings.csv"
 DETAILS_CSV = PROJECT_ROOT / "data" / "finn_details.csv"
 CONFIG_PATH = PROJECT_ROOT / "config.yaml"
 REPORT_PATH = PROJECT_ROOT / "data" / "calibration_report.md"
+NOISE_CSV = PROJECT_ROOT / "data" / "finn_noise.csv"
 
 # Sanity bounds: outside these the row is almost certainly a data error
 # (parking space, plot, typo) rather than an apartment.
@@ -69,6 +70,16 @@ FEATURES: list[tuple[str, str, str | None, str]] = [
     ("coop", "Co-op (andel/aksje)", None, "vs freehold; price incl. shared debt"),
 ]
 
+# Only used when data/finn_noise.csv exists (scripts/fetch_noise.py).
+NOISE_FEATURES: list[tuple[str, str, str | None, str]] = [
+    ("noise_55", "Road noise 55-64 dB", "road_noise_55", "vs below 55 dB (Lden at the address)"),
+    ("noise_65", "Road noise 65 dB or more", "road_noise_65", "vs below 55 dB (Lden at the address)"),
+]
+
+
+def active_features(data: list[dict[str, Any]]) -> list[tuple[str, str, str | None, str]]:
+    return FEATURES + (NOISE_FEATURES if data and "noise_65" in data[0] else [])
+
 
 def _int(x: str) -> int | None:
     try:
@@ -91,16 +102,40 @@ def load_details(path: Path) -> dict[str, dict[str, str]]:
         return {r["finnkode"]: r for r in csv.DictReader(f)}
 
 
+def load_noise(path: Path) -> dict[tuple[str, str], int] | None:
+    """Road-noise level (Lden dB, 0 = below 55) by coordinates, or None if
+    the noise lookup has not been run."""
+    if not path.exists():
+        return None
+    with open(path, newline="", encoding="utf-8") as f:
+        return {k: int(r["lden_db"]) for r in csv.DictReader(f)
+                if r["lden_db"] != "" and (k := _coord_key(r))}
+
+
+def _coord_key(r: dict[str, str]) -> tuple[str, str] | None:
+    try:
+        return f"{float(r['lat']):.4f}", f"{float(r['lon']):.4f}"
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def build_dataset(
-    listings: list[dict[str, str]], details: dict[str, dict[str, str]]
+    listings: list[dict[str, str]], details: dict[str, dict[str, str]],
+    noise: dict[tuple[str, str], int] | None = None,
 ) -> list[dict[str, Any]]:
     """One clean record per apartment found in both files. Rows missing
-    floor or year built, or outside the sanity bounds, are left out."""
+    floor or year built, or outside the sanity bounds, are left out. With
+    `noise`, rows without a noise lookup are left out too."""
     out = []
     for r in listings:
         d = details.get(r["finnkode"])
         if d is None:
             continue
+        lden = None
+        if noise is not None:
+            lden = noise.get(_coord_key(r))
+            if lden is None:
+                continue
         sqm, ppsqm = _int(r["sqm"]), _int(r["price_per_sqm_total"])
         floor, year = _int(d["floor"]), _int(d["construction_year"])
         if None in (sqm, ppsqm, floor, year):
@@ -129,14 +164,18 @@ def build_dataset(
             "energy_missing": int(label == ""),
             "coop": int(d["ownership_type"].strip() in ("Andel", "Aksje")),
         })
+        if lden is not None:
+            out[-1]["noise_55"] = int(55 <= lden < 65)
+            out[-1]["noise_65"] = int(lden >= 65)
     return out
 
 
 def design_matrix(data: list[dict[str, Any]]) -> tuple[np.ndarray, np.ndarray, list[str]]:
     areas = sorted({r["area"] for r in data})
-    names = ["const", "log_sqm"] + [f[0] for f in FEATURES] + [f"area:{a}" for a in areas[1:]]
+    feats = active_features(data)
+    names = ["const", "log_sqm"] + [f[0] for f in feats] + [f"area:{a}" for a in areas[1:]]
     X = np.array([
-        [1.0, math.log(r["sqm"])] + [float(r[f[0]]) for f in FEATURES]
+        [1.0, math.log(r["sqm"])] + [float(r[f[0]]) for f in feats]
         + [float(r["area"] == a) for a in areas[1:]]
         for r in data
     ])
@@ -160,7 +199,7 @@ def fit_ols(X: np.ndarray, y: np.ndarray) -> Fit:
     meat = X.T @ (X * (resid ** 2)[:, None])
     cov = xtx_inv @ meat @ xtx_inv * n / max(n - k, 1)
     r2 = 1 - (resid @ resid) / ((y - y.mean()) @ (y - y.mean()))
-    return Fit(coef, np.sqrt(np.diag(cov)), float(r2), float(resid.std(ddof=k)))
+    return Fit(coef, np.sqrt(np.clip(np.diag(cov), 0, None)), float(r2), float(resid.std(ddof=k)))
 
 
 def cross_validate(
@@ -206,7 +245,7 @@ def format_report(
         "|---|---|---|---|---|---|",
     ]
     suggestions = []
-    for name, label, key, note in FEATURES:
+    for name, label, key, note in active_features(data):
         i = idx[name]
         b, se = fit.coef[i], fit.se[i]
         lo, hi = pct(b - 1.96 * se), pct(b + 1.96 * se)
@@ -217,7 +256,7 @@ def format_report(
             f"| {label} | {pct(b):+.1%}{'' if sig else ' (n.s.)'} | "
             f"{lo:+.1%} … {hi:+.1%} | {share:.0%} | {cfg} | {note} |"
         )
-        if key and key in adjustments:
+        if key and (key in adjustments or key.startswith("road_noise")):
             suggestions.append((key, round(pct(b), 3), sig, note, round(share, 2)))
 
     b, se = fit.coef[idx["log_sqm"]], fit.se[idx["log_sqm"]]
@@ -237,7 +276,8 @@ def format_report(
         f"{cv[0]:.1%}, against {cv[1]:.1%} when using only the area's median price/m².",
         "",
         "What remains is mostly what the data does not describe: the building "
-        "itself, orientation and light, noise, the view from that exact floor, "
+        "itself, orientation and light, noise from trains, trams or the street "
+        "side of the building, the view from that exact floor, "
         "condition and renovation, layout, and how the listing was priced.",
         "",
         "## Suggested config.yaml values",
@@ -266,6 +306,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--details", type=Path, default=DETAILS_CSV)
     p.add_argument("--config", type=Path, default=CONFIG_PATH)
     p.add_argument("--out", type=Path, default=REPORT_PATH)
+    p.add_argument("--noise", type=Path, default=NOISE_CSV,
+                   help="Road-noise lookups (scripts/fetch_noise.py); used if the file exists.")
     a = p.parse_args(argv)
 
     for path in (a.listings, a.details):
@@ -273,7 +315,11 @@ def main(argv: list[str] | None = None) -> int:
             print(f"Missing {path}: run scripts/fetch_finn.py first.", file=sys.stderr)
             return 1
     listings = latest_rows(a.listings)
-    data = build_dataset(listings, load_details(a.details))
+    noise = load_noise(a.noise)
+    data = build_dataset(listings, load_details(a.details), noise)
+    if noise is None:
+        print("No road-noise file: calibrating without noise "
+              "(run scripts/fetch_noise.py to add it).", file=sys.stderr)
     if len(data) < 200:
         print(f"Only {len(data)} usable apartments: too few to calibrate.", file=sys.stderr)
         return 1
@@ -295,4 +341,8 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except (AttributeError, ValueError):
+        pass
     sys.exit(main())
