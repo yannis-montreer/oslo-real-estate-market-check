@@ -192,6 +192,16 @@ sources:
       "1.20061.20525": {finn_name: "Stovner", bydel: "Stovner"}
       "1.20061.20517": {finn_name: "Søndre Nordstrand", bydel: "Søndre Nordstrand"}
       # "1.20061.20514" Marka: forest area, no apartments, not searched.
+  road_noise:
+    # Statens vegvesen, strategic road-noise map (Lden, computed 2021), open
+    # data under NLOD. Used by scripts/fetch_noise.py: one request per new
+    # apartment coordinate, results kept in data/finn_noise.csv.
+    wms_url: "https://www.vegvesen.no/kart/ogc/norstoy_1_0/ows"
+    layer: "Strategiskstoykart_lden"
+    robots_txt: "https://www.vegvesen.no/robots.txt"   # /kart/ogc is not disallowed
+    user_agent: "oslo-market-check-tool/1.0 (personal use)"
+    request_delay_seconds: 1.0
+    max_consecutive_failures: 5
   ssb:
     api_url: "https://data.ssb.no/api/v0/no/table/07221"
     table_id: "07221"

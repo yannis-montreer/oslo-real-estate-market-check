@@ -230,6 +230,7 @@ downloads goes to `data/`, which is in `.gitignore` and is never committed:
 | `data/ssb_oslo_index.csv` | SSB price index (macro benchmark) |
 | `data/finn_listings.csv` | Snapshots of Oslo apartments for sale on FINN.no (`fetch_finn.py`) |
 | `data/finn_details.csv` | Full public details of each FINN listing, one row per listing (`fetch_finn.py`) |
+| `data/finn_noise.csv` | Road-noise level at each FINN apartment's address (`fetch_noise.py`) |
 | `data/calibration_report.md` | Feature effects measured from the FINN data (`calibrate_finn.py`) |
 | `data/bydel_prices_meta.json` | When each source was last fetched |
 
@@ -279,8 +280,35 @@ prices in the same bydel — see the example below. Run it at most once a
 week; the owner's machine runs it from a weekly scheduled task (Saturday
 07:31).
 
+**Road noise at each FINN apartment** (optional, adds noise to the
+calibration):
+
+```bash
+python scripts/fetch_noise.py             # only addresses not looked up yet
+python scripts/fetch_noise.py --limit 20  # try it on a few first
+```
+
+It asks Statens vegvesen's public road-noise map for the noise level at
+each FINN apartment's coordinates: one request per new address, one second
+apart (the first run, ~1,600 addresses, takes about 35 minutes; later runs
+only look up new listings). The answer is the Lden band in dB (55, 60, 65,
+70, 75; 0 = below 55) and is kept in `data/finn_noise.csv`. Roads only, at
+ground level around the building: it does not see trains, trams, which
+side of the building the flat faces, or the floor.
+
+First result (2026-12-06 snapshot, 1,725 apartments): 41% of the flats for
+sale are at 55-64 dB and 17% at 65 dB or more. Compared with a quieter
+flat in the same FINN area, they are asked about 1% less, which the data
+cannot tell apart from zero (95% ranges: -3.2% … +0.5% and -3.7% … +1.6%;
+even the 111 flats at 70 dB or more: -2.7% ± 3.9%). So `evaluate` has no
+noise option: there is no measured effect to apply. Most likely the street
+noise is already in the FINN area's price, and inside an area it matters
+mainly through which side of the building the flat faces, which the map
+cannot see. Re-run after more snapshots: with more data a small effect may
+become visible.
+
 **Calibrating the adjustments** from the FINN data (no network access,
-reads the two FINN CSVs only):
+reads the FINN CSVs only, plus `data/finn_noise.csv` if it exists):
 
 ```bash
 python scripts/calibrate_finn.py
@@ -288,8 +316,9 @@ python scripts/calibrate_finn.py
 
 It fits a hedonic regression on the latest snapshot: log(total price per
 m²) against FINN area (26 areas), log(m²), floor, year built, elevator,
-balcony, view, parking, energy label, co-op vs freehold and a few FINN
-tags. Each coefficient is the effect of one feature compared with an
+balcony, view, parking, energy label, co-op vs freehold, a few FINN
+tags and, if looked up, road noise (55-64 dB and 65 dB or more, against
+below 55). Each coefficient is the effect of one feature compared with an
 otherwise similar apartment in the same area, with a 95% range. It prints
 the measured effects next to the current `config.yaml` values, a
 suggested `adjustments:` block, how much of the price the model leaves
@@ -320,7 +349,9 @@ row by hand in `data/bydel_prices.csv` (simple format:
   `config.yaml` as you use the tool — that is explicitly the spirit of the
   project.
 - **What no adjustment covers.** The building itself, orientation and
-  light, noise, the view from that exact flat, condition, layout. Between
+  light, noise (road noise at the address was measured and showed no clear
+  effect, see `fetch_noise.py` above; the side of the building is what
+  counts and is not in any data), the view from that exact flat, condition, layout. Between
   apartments the model cannot tell apart, asking prices still spread
   about ±19%; that is where your own judgement on a viewing comes in.
 - **A bydel is still a large area.** A premium micro-area inside a large,
@@ -366,6 +397,7 @@ row by hand in `data/bydel_prices.csv` (simple format:
 | [Krogsveen](https://www.krogsveen.no/prisstatistikk/oslo-monthly) | Manual cross-check only | Oslo-wide figure checked by hand on 2026-08-19: identical to Nordvikbolig (100 590 NOK/m², -0.4%/yr, 953 sales/month) — consistent, both republish the same aggregated statistics (Eiendom Norge / Eiendomsverdi AS / Finn.no). No structured data found without running the interactive chart's JS → not added to the automatic scraping, to keep it simple and reliable. |
 | [Oslo kommune statistics bank, table BOL018](https://statistikkbanken.oslo.kommune.no/statbank/pxweb/no/db1/db1__Boliger%20og%20byggevirksomhet__Boligpriser/ok-bol018.px/) | Typical apartment size per bydel (one-off) | Average size (and price/m²) of apartments sold per bydel and year. 2023–2025, sales-weighted, copied into `config.yaml`. The 2025 price/m² figures agree with Nordvikbolig to within ~2% (Grünerløkka 106 252 vs 108 128, Bjerke 86 345 vs 84 838), a useful cross-check. |
 | [FINN.no](https://www.finn.no/realestate/homes/search.html) | Current asking prices, used with **written permission** | Oslo apartments for sale: asking price, total price incl. shared debt, size, owner type, elevator/balcony, coordinates. Optional; shown by `evaluate` as an extra comparison. See the notes below. |
+| [Statens vegvesen, strategic road-noise map](https://www.vegvesen.no/fag/fokusomrade/klima-miljo-og-omgivelser/forurensning-fra-vei/stoy-fra-trafikk/stoykart-og-handlingsplaner/) | Road noise at each FINN address, for the calibration | Lden noise zones computed in 2021 (NorStøy, Cnossos), all main roads and, in Oslo, municipal roads with more than 500 vehicles a day. Open data (NLOD), public WMS `vegvesen.no/kart/ogc/norstoy_1_0/ows`, layer `Strategiskstoykart_lden`; `/kart/ogc` is not disallowed by vegvesen.no's robots.txt. One request per address, one second apart. |
 | [SSB, table 07221](https://data.ssb.no/api/v0/no/table/07221) | Macro calibration, indicative | Price index (base 2015=100), Oslo med Bærum / Blokkleiligheter (apartment blocks), quarterly. Open API, no key. |
 
 Notes on the sources:
@@ -512,6 +544,7 @@ oslo-market-check/
 │   ├── bydel_prices.csv        # average price/m² series per bydel (16 bydels)
 │   ├── finn_listings.csv       # FINN.no snapshots (scripts/fetch_finn.py)
 │   ├── finn_details.csv        # FINN.no listing details, one row per listing
+│   ├── finn_noise.csv          # road noise per FINN address (scripts/fetch_noise.py)
 │   ├── bydel_prices_meta.json  # when each source was last fetched
 │   └── ssb_oslo_index.csv      # SSB index (macro benchmark, beyond the original spec — see above)
 ├── scripts/
@@ -519,6 +552,7 @@ oslo-market-check/
 │   ├── fetch_data.py           # manual data refresh
 │   ├── fetch_finn.py           # FINN.no snapshot (with FINN's permission)
 │   ├── finn_reference.py       # compare with current FINN asking prices
+│   ├── fetch_noise.py          # road noise per FINN address (public noise map)
 │   ├── calibrate_finn.py       # measure the adjustments from FINN data
 │   ├── evaluate.py             # scoring logic
 │   └── project_growth.py       # trend projection
@@ -529,6 +563,7 @@ oslo-market-check/
 │   ├── test_project_growth.py
 │   ├── test_finn.py
 │   ├── test_calibrate.py
+│   ├── test_fetch_noise.py
 │   └── test_cli.py             # end-to-end integration tests (beyond the original spec)
 ├── .gitignore                  # ignores data/ and output/
 ├── cli.py                      # entry point
