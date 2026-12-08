@@ -191,3 +191,18 @@ def test_no_noise_file_means_no_noise_features(tmp_path):
     data = cal.build_dataset(cal.latest_rows(lp), cal.load_details(dp))
     assert "noise_65" not in data[0]
     assert cal.active_features(data) == cal.FEATURES
+
+
+def test_property_share_measures_building_effect():
+    rng = np.random.default_rng(0)
+    data, resid = [], []
+    for p in range(100):
+        building = rng.normal(0, 0.1)
+        for _ in range(3):
+            data.append({"property": f"301-{p}-1"})
+            resid.append(building + rng.normal(0, 0.1))     # half shared, half own
+    data.append({"property": ""}); resid.append(5.0)       # no ID: ignored
+    n_props, n_flats, share = cal.property_share(data, np.array(resid))
+    assert (n_props, n_flats) == (100, 300)
+    assert 0.35 < share < 0.65
+    assert cal.property_share(data[:30], np.array(resid[:30])) is None

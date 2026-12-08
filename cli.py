@@ -18,13 +18,14 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from scripts import data_access, evaluate, finn_reference, project_growth  # noqa: E402
+from scripts import data_access, evaluate, finn_reference, project_growth, same_property  # noqa: E402
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 CONFIG_PATH = PROJECT_ROOT / "config.yaml"
 CSV_PATH = PROJECT_ROOT / "data" / "bydel_prices.csv"
 SSB_CSV_PATH = PROJECT_ROOT / "data" / "ssb_oslo_index.csv"
 FINN_CSV_PATH = PROJECT_ROOT / "data" / "finn_listings.csv"
+FINN_DETAILS_PATH = PROJECT_ROOT / "data" / "finn_details.csv"
 
 
 def _yes_no(value: str) -> bool:
@@ -83,6 +84,13 @@ def build_parser():
         default=None,
         help="Garage or parking space included (yes/no). Flag added beyond the original spec, see README.",
     )
+    p_eval.add_argument(
+        "--address",
+        type=str,
+        default=None,
+        help='Street address in Oslo, e.g. "Sinsenveien 27C". Compares with the flats for sale '
+        "on the same property (needs the FINN data and network access for the address lookup).",
+    )
 
     p_proj = sub.add_parser(
         "project", help="Project a bydel's price/m² to a given horizon (off-plan purchase)."
@@ -106,6 +114,12 @@ def cmd_evaluate(args) -> int:
     try:
         config, bydel_data = _load_context()
         bydel = data_access.resolve_bydel_name(args.bydel, config)
+        same = _same_property(config, bydel, args) if args.address else None
+        extra = []
+        if same is not None and same.adjustment is not None:
+            n = len([x for x in same.listings if not x.is_this_flat])
+            extra.append(evaluate.AppliedAdjustment(
+                f"same property ({n} listing{'s' if n > 1 else ''})", same.adjustment))
         result = evaluate.evaluate_apartment(
             price=args.price,
             sqm=args.sqm,
@@ -119,6 +133,7 @@ def cmd_evaluate(args) -> int:
             top_floor_view=args.top_floor_view,
             renovated=args.renovated,
             parking=args.parking,
+            extra_adjustments=extra,
         )
     except (
         data_access.MissingDataError,
@@ -131,8 +146,42 @@ def cmd_evaluate(args) -> int:
 
     disclaimer = config["data"]["precision_disclaimer"]
     print(evaluate.format_evaluation(result, disclaimer))
+    if same is not None:
+        print(same_property.format_same_property(same))
     _print_finn_reference(config, bydel, args.sqm, args.price)
     return 0
+
+
+def _lookup_address(address: str, cfg: dict):
+    """Kartverket's open address API. Kept separate so tests can replace it."""
+    import requests
+
+    with requests.Session() as s:
+        return same_property.lookup_address(address, cfg, s.get)
+
+
+def _same_property(config, bydel: str, args):
+    """Same-property comparison, or None (with a note on stderr) if it cannot
+    be done. Never makes `evaluate` fail."""
+    try:
+        rows = finn_reference.load_latest_snapshot(FINN_CSV_PATH)
+        details = same_property.load_details(FINN_DETAILS_PATH)
+        if not rows or not details:
+            print("Note: --address needs data/finn_listings.csv and data/finn_details.csv "
+                  "(scripts/fetch_finn.py); same-property comparison skipped.", file=sys.stderr)
+            return None
+        info = _lookup_address(args.address, config["sources"]["address_api"])
+        if info is None:
+            print(f"Note: address {args.address!r} not found in Oslo; "
+                  "same-property comparison skipped.", file=sys.stderr)
+            return None
+        return same_property.compare(
+            info, rows, details, config, evaluate.bydel_size_reference(config, bydel),
+            price=args.price, sqm=args.sqm,
+        )
+    except Exception as exc:  # network, file or format problem: skip, do not fail
+        print(f"Note: same-property comparison skipped ({exc}).", file=sys.stderr)
+        return None
 
 
 def _print_finn_reference(config, bydel: str, sqm: float, price: float) -> None:

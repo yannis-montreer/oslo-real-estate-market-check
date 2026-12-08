@@ -21,3 +21,4 @@ def use_fixture_data(monkeypatch):
     monkeypatch.setattr(cli, "CSV_PATH", FIXTURES / "bydel_prices.csv")
     monkeypatch.setattr(cli, "SSB_CSV_PATH", FIXTURES / "ssb_oslo_index.csv")
     monkeypatch.setattr(cli, "FINN_CSV_PATH", FIXTURES / "finn_listings.csv")
+    monkeypatch.setattr(cli, "FINN_DETAILS_PATH", FIXTURES / "finn_details.csv")

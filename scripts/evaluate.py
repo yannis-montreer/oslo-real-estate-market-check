@@ -209,6 +209,7 @@ def evaluate_apartment(
     top_floor_view: bool | None = None,
     renovated: bool | None = None,
     parking: bool | None = None,
+    extra_adjustments: list[AppliedAdjustment] | None = None,
     today: date | None = None,
 ) -> EvaluationResult:
     if sqm <= 0:
@@ -245,6 +246,7 @@ def evaluate_apartment(
         config["adjustments"], sqm, bydel_size_reference(config, bydel)
     )
     applied = ([size_adjustment] if size_adjustment is not None else []) + qualitative
+    applied += list(extra_adjustments or [])
     total_adjustment_pct = sum(a.pct for a in applied)
     adjusted_reference = reference_price * (1 + total_adjustment_pct)
     adjusted_delta_pct = (price_per_sqm_input - adjusted_reference) / adjusted_reference * 100

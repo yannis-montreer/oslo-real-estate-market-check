@@ -50,6 +50,17 @@ adjustments:
   size_reference_sqm: 65      # fallback "neutral" size (zero adjustment), ~Oslo-wide average
   size_elasticity: 0.23       # strength of the effect (measured); 0 = disabled
 
+# Same-property comparison (`evaluate --address`, scripts/same_property.py).
+# Flats on one property (same building or co-op plot) share about half of
+# the price spread the model cannot explain (scripts/calibrate_finn.py,
+# 2026-12-06: 54% over 294 properties with 2+ listings, 51% without new
+# builds). With n other flats for sale there, n*s/(1+(n-1)*s) of their
+# average gap vs the model is applied (s = shared_share): 50% for one flat,
+# 67% for two, 75% for three.
+same_property:
+  shared_share: 0.5
+  max_adjustment: 0.20      # never move the reference by more than ±20%
+
 on_plan:
   # All price data in this tool covers RESALE homes. New builds usually sell
   # at a premium per m2 over comparable resale homes, so `project` turns the
@@ -192,6 +203,12 @@ sources:
       "1.20061.20525": {finn_name: "Stovner", bydel: "Stovner"}
       "1.20061.20517": {finn_name: "Søndre Nordstrand", bydel: "Søndre Nordstrand"}
       # "1.20061.20514" Marka: forest area, no apartments, not searched.
+  address_api:
+    # Kartverket's open address API (no key): address -> matrikkel property
+    # ID, flat numbers, coordinates. One request per `evaluate --address`.
+    url: "https://ws.geonorge.no/adresser/v1/sok"
+    kommunenummer: "0301"            # Oslo
+    user_agent: "oslo-market-check-tool/1.0 (personal use)"
   road_noise:
     # Statens vegvesen, strategic road-noise map (Lden, computed 2021), open
     # data under NLOD. Used by scripts/fetch_noise.py: one request per new

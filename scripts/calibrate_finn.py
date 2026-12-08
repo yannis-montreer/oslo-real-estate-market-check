@@ -147,6 +147,7 @@ def build_dataset(
         out.append({
             "finnkode": r["finnkode"],
             "area": r["finn_area"],
+            "property": "-".join(str(d.get("cadastre", "")).split("-")[:3]),
             "sqm": sqm,
             "ppsqm": ppsqm,
             "elevator": int(r["elevator"] == "yes" or "Heis" in fac),
@@ -221,6 +222,25 @@ def cross_validate(
     return float(np.median(err_model)), float(np.median(err_base))
 
 
+def property_share(
+    data: list[dict[str, Any]], resid: np.ndarray
+) -> tuple[int, int, float] | None:
+    """Share of the leftover spread that flats on the same property (same
+    matrikkel kommune-gnr-bnr) have in common: (properties with 2+ flats,
+    flats in them, share). None if fewer than 20 such properties."""
+    groups: dict[str, list[float]] = {}
+    for r, e in zip(data, resid):
+        if r.get("property", "").count("-") == 2:
+            groups.setdefault(r["property"], []).append(float(e))
+    multi = [np.array(v) for v in groups.values() if len(v) > 1]
+    if len(multi) < 20:
+        return None
+    n = sum(len(v) for v in multi)
+    within = sum(((v - v.mean()) ** 2).sum() for v in multi) / (n - len(multi))
+    total = np.concatenate(multi).var(ddof=1)
+    return len(multi), n, float(max(0.0, 1 - within / total))
+
+
 def pct(b: float) -> float:
     return math.exp(b) - 1
 
@@ -228,6 +248,7 @@ def pct(b: float) -> float:
 def format_report(
     data: list[dict[str, Any]], names: list[str], fit: Fit,
     cv: tuple[float, float], adjustments: dict[str, float], snapshot: str,
+    same_property: tuple[int, int, float] | None = None,
 ) -> str:
     idx = {n: i for i, n in enumerate(names)}
     n = len(data)
@@ -275,6 +296,15 @@ def format_report(
         f"Prediction test on apartments held out of the fit (5-fold): median error "
         f"{cv[0]:.1%}, against {cv[1]:.1%} when using only the area's median price/m².",
         "",
+        *([
+            f"Same property: on the {same_property[0]} properties with 2 or more flats "
+            f"for sale ({same_property[1]} flats), {same_property[2]:.0%} of that spread "
+            "is shared by the flats of one property: the building, its condition and "
+            "its street count for about that much. This is the `same_property."
+            "shared_share` value used by `evaluate --address` (an upper bound: flats of "
+            "one new-build project are also priced together).",
+            "",
+        ] if same_property else []),
         "What remains is mostly what the data does not describe: the building "
         "itself, orientation and light, noise from trains, trams or the street "
         "side of the building, the view from that exact floor, "
@@ -296,6 +326,8 @@ def format_report(
     lines += [f"  size_elasticity: {elasticity:.2f}", "  shares:"]
     lines += [f"    {key}: {share:.2f}" for key, *_, share in suggestions
               if key not in ("old_no_renovation", "renovated")]
+    if same_property:
+        lines += ["same_property:", f"  shared_share: {same_property[2]:.2f}"]
     lines += ["```", ""]
     return "\n".join(lines)
 
@@ -332,7 +364,8 @@ def main(argv: list[str] | None = None) -> int:
     with open(a.config, encoding="utf-8") as f:
         adjustments = yaml.safe_load(f)["adjustments"]
 
-    report = format_report(data, names, fit, cv, adjustments, listings[0]["fetched_date"])
+    report = format_report(data, names, fit, cv, adjustments, listings[0]["fetched_date"],
+                           property_share(data, y - X @ fit.coef))
     print(report)
     a.out.parent.mkdir(parents=True, exist_ok=True)
     a.out.write_text(report, encoding="utf-8")
