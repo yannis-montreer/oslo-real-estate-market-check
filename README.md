@@ -70,6 +70,35 @@ FINN.no asking prices now (2026-12-06, 187 apartments for sale in Grünerløkka)
   Asking prices incl. shared debt, not sale prices. Indicative only, does not change the verdict above.
 ```
 
+**Same property (`--address`).** With an address, `evaluate` looks it up
+in Kartverket's open address API (one request, no key) to get the
+property's ID in the matrikkel (kommune-gårdsnummer-bruksnummer) and its
+flat numbers. It then lists the FINN flats for sale on the same property
+(same building, or same co-op plot) and compares each with what the model
+expects for it: its FINN area's median asking price per m², corrected for
+size and the same features as above. If they are asked, say, 10% above
+that, the building itself is probably worth more than its area (condition,
+street, light). Part of that gap goes into the reference: half with one
+other flat for sale, two thirds with two, three quarters with three
+(`same_property.shared_share: 0.5`). Why half: on the FINN data, flats on
+one property share about half of the price spread the model cannot
+explain (54% over 294 properties; 51% leaving new builds out). On those
+flats, using the other flats of the property cut the median error from
+11.1% to 8.4%. If the flat you evaluate is itself on FINN (same size,
+price within 1%), it is left out. No other flat for sale, unknown address
+or no network: no correction, and `evaluate` carries on.
+
+```
+python cli.py evaluate --price 4700000 --sqm 45 --bydel Frogner --floor 3   --elevator yes --built-year 1935 --address "Parkveien 64"
+
+Same property: Parkveien 64 = matrikkel 301-209-11 (234 flats: H0101, H0102, …)
+  For sale on FINN now (asking price incl. shared debt, vs what the model expects for each):
+  - Parkveien 64, floor 3, 27 m²: 153 554 NOK/m², +10% vs expected
+  - Parkveien 64, floor 5, 49 m²: 113 893 NOK/m², -8% vs expected
+  …
+  On average -1% vs expected; 86% of that is applied to the reference above (-1%).
+```
+
 **The neighbourhood reference is an average of recent months, not the
 latest point alone.** A single quarter often moves ±5% at bydel level, so
 the tool averages every point from the last `reference_window_months: 9`
@@ -108,6 +137,7 @@ Flags available for `evaluate`:
 | `--parking` * | yes/no | garage / parking space +5.1% | +3.2% / −1.9% |
 | `--renovated` * | yes/no | heuristic +5%, buildings before 2015 only | +5% / 0 |
 | (built before 1960, not renovated) | | heuristic −5% | −5% / 0 |
+| `--address` * | text, e.g. `"Sinsenveien 27C"` | the building: flats for sale on the same property, see below | half or more of their gap vs the model, at most ±20% |
 
 `*` = flags added beyond the four named in the original spec — see
 [Deviations from the spec](#deviations-from-the-spec). `--top-floor-view`
@@ -322,7 +352,8 @@ below 55). Each coefficient is the effect of one feature compared with an
 otherwise similar apartment in the same area, with a 95% range. It prints
 the measured effects next to the current `config.yaml` values, a
 suggested `adjustments:` block, how much of the price the model leaves
-unexplained, and a held-out prediction test; the report is also saved to
+unexplained, how much of that is shared by flats on the same property
+(the `same_property.shared_share` value), and a held-out prediction test; the report is also saved to
 `data/calibration_report.md`. **It never edits `config.yaml`**: copy the
 values you agree with by hand. Asking prices, not sale prices: the
 *relative* effects are what is measured, the price *level* still comes
@@ -360,8 +391,9 @@ row by hand in `data/bydel_prices.csv` (simple format:
   average of the whole bydel — a +60-80% gap in that case does not
   necessarily mean the price is unreasonable, just that the "bydel"
   reference is too coarse for that specific address. No adjustment in
-  `config.yaml` fixes this scale problem; only a real local estimate
-  (broker, eiendomsverdi.no) can.
+  `config.yaml` fixes this scale problem. `--address` helps when other
+  flats on the same property are for sale; otherwise only a real local
+  estimate (broker, eiendomsverdi.no) can.
 - **Bydel series are quarterly, not monthly.** Nordvikbolig publishes one
   point every ~3 months per bydel (sales volume too low for a reliable
   monthly index at that scale). Only the Oslo-wide average (used as the
@@ -397,6 +429,7 @@ row by hand in `data/bydel_prices.csv` (simple format:
 | [Krogsveen](https://www.krogsveen.no/prisstatistikk/oslo-monthly) | Manual cross-check only | Oslo-wide figure checked by hand on 2026-08-19: identical to Nordvikbolig (100 590 NOK/m², -0.4%/yr, 953 sales/month) — consistent, both republish the same aggregated statistics (Eiendom Norge / Eiendomsverdi AS / Finn.no). No structured data found without running the interactive chart's JS → not added to the automatic scraping, to keep it simple and reliable. |
 | [Oslo kommune statistics bank, table BOL018](https://statistikkbanken.oslo.kommune.no/statbank/pxweb/no/db1/db1__Boliger%20og%20byggevirksomhet__Boligpriser/ok-bol018.px/) | Typical apartment size per bydel (one-off) | Average size (and price/m²) of apartments sold per bydel and year. 2023–2025, sales-weighted, copied into `config.yaml`. The 2025 price/m² figures agree with Nordvikbolig to within ~2% (Grünerløkka 106 252 vs 108 128, Bjerke 86 345 vs 84 838), a useful cross-check. |
 | [FINN.no](https://www.finn.no/realestate/homes/search.html) | Current asking prices, used with **written permission** | Oslo apartments for sale: asking price, total price incl. shared debt, size, owner type, elevator/balcony, coordinates. Optional; shown by `evaluate` as an extra comparison. See the notes below. |
+| [Kartverket address API](https://ws.geonorge.no/adresser/v1/) | Address → property ID (matrikkel), flat numbers, coordinates, for `evaluate --address` | Open, no key. One request per `evaluate --address`. FINN listings already carry the same property ID (`cadastre` in `data/finn_details.csv`). |
 | [Statens vegvesen, strategic road-noise map](https://www.vegvesen.no/fag/fokusomrade/klima-miljo-og-omgivelser/forurensning-fra-vei/stoy-fra-trafikk/stoykart-og-handlingsplaner/) | Road noise at each FINN address, for the calibration | Lden noise zones computed in 2021 (NorStøy, Cnossos), all main roads and, in Oslo, municipal roads with more than 500 vehicles a day. Open data (NLOD), public WMS `vegvesen.no/kart/ogc/norstoy_1_0/ows`, layer `Strategiskstoykart_lden`; `/kart/ogc` is not disallowed by vegvesen.no's robots.txt. One request per address, one second apart. |
 | [SSB, table 07221](https://data.ssb.no/api/v0/no/table/07221) | Macro calibration, indicative | Price index (base 2015=100), Oslo med Bærum / Blokkleiligheter (apartment blocks), quarterly. Open API, no key. |
 
@@ -535,6 +568,12 @@ structure, disclaimer, out-of-scope items) follows the spec as written.
     heuristic. `scripts/calibrate_finn.py` measures the adjustments from the
     FINN data (needs `numpy`) but only suggests values: `evaluate` still
     uses `config.yaml` exactly as written.
+12. **`--address` added: same-property comparison.** The spec works at
+    bydel level only. An optional address now lets `evaluate` compare with
+    the flats for sale on the same property (matrikkel ID from Kartverket's
+    open address API, matched to the property ID FINN already gives), and
+    move the reference by part of their gap. Without `--address`, nothing
+    changes and no network is used.
 
 ## Project structure
 
@@ -552,6 +591,7 @@ oslo-market-check/
 │   ├── fetch_data.py           # manual data refresh
 │   ├── fetch_finn.py           # FINN.no snapshot (with FINN's permission)
 │   ├── finn_reference.py       # compare with current FINN asking prices
+│   ├── same_property.py        # evaluate --address: flats for sale on the same property
 │   ├── fetch_noise.py          # road noise per FINN address (public noise map)
 │   ├── calibrate_finn.py       # measure the adjustments from FINN data
 │   ├── evaluate.py             # scoring logic
@@ -564,6 +604,7 @@ oslo-market-check/
 │   ├── test_finn.py
 │   ├── test_calibrate.py
 │   ├── test_fetch_noise.py
+│   ├── test_same_property.py
 │   └── test_cli.py             # end-to-end integration tests (beyond the original spec)
 ├── .gitignore                  # ignores data/ and output/
 ├── cli.py                      # entry point
