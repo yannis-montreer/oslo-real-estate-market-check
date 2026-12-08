@@ -54,7 +54,8 @@ def build_parser():
         "--bydel", type=str, required=True, help="Bydel name (see config.yaml for the list)."
     )
     p_eval.add_argument(
-        "--floor", type=int, default=None, help="Apartment floor (0 = ground floor)."
+        "--floor", type=int, default=None,
+        help="Apartment floor, counted from 0 (0 = ground floor = Norwegian '1. etasje').",
     )
     p_eval.add_argument("--elevator", type=_yes_no, default=None, help="Elevator in the building (yes/no).")
     p_eval.add_argument("--balcony", type=_yes_no, default=None, help="Has a balcony (yes/no).")
@@ -62,17 +63,25 @@ def build_parser():
         "--built-year", type=int, default=None, dest="built_year", help="Year of construction."
     )
     p_eval.add_argument(
+        "--view",
         "--top-floor-view",
         type=_yes_no,
         default=None,
         dest="top_floor_view",
-        help="Top floor with an open view (yes/no). Flag added beyond the original spec, see README.",
+        help="Open view from the apartment, any floor (yes/no). Flag added beyond the original spec, see README.",
     )
     p_eval.add_argument(
         "--renovated",
         type=_yes_no,
         default=None,
-        help="Recently renovated (yes/no). Flag added beyond the original spec, see README.",
+        help="Recently renovated (yes/no). Ignored for buildings from 2015 or later. "
+        "Flag added beyond the original spec, see README.",
+    )
+    p_eval.add_argument(
+        "--parking",
+        type=_yes_no,
+        default=None,
+        help="Garage or parking space included (yes/no). Flag added beyond the original spec, see README.",
     )
 
     p_proj = sub.add_parser(
@@ -109,6 +118,7 @@ def cmd_evaluate(args) -> int:
             built_year=args.built_year,
             top_floor_view=args.top_floor_view,
             renovated=args.renovated,
+            parking=args.parking,
         )
     except (
         data_access.MissingDataError,

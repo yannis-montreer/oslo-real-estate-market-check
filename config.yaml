@@ -4,12 +4,35 @@
 # (see README section "Model limitations").
 
 adjustments:
-  elevator: 0.03            # elevator present in a building with >3 floors
-  balcony: 0.04              # balcony present
-  ground_floor: -0.03        # ground floor
-  top_floor_view: 0.05       # top floor with an open view
-  renovated_or_recent: 0.05  # renovated or built after 2015
-  old_no_renovation: -0.05   # built before 1960, no renovation mentioned
+  # Values marked "measured" come from scripts/calibrate_finn.py: a
+  # regression on 1,725 FINN.no apartments (snapshot 2026-12-06), each effect
+  # compared with an otherwise similar apartment in the same FINN area.
+  # Asking prices: the relative effects are measured, not the price level.
+  # Re-run the script after a few weekly snapshots and update if they move.
+  elevator: 0.016            # measured, but uncertain (95% range -0.9% … +4.1%)
+  balcony: 0.032             # measured (95%: +0.8% … +5.6%)
+  ground_floor: -0.038       # measured, vs floors 2-4 (95%: -5.9% … -1.7%)
+  high_floor: 0.038          # measured, FINN floor 5+ = --floor 4+ (95%: +1.2% … +6.5%)
+  top_floor_view: 0.062      # measured: open view, any floor (--view) (95%: +4.2% … +8.3%)
+  parking: 0.051             # measured: garage / parking space (95%: +2.8% … +7.4%)
+  new_build: 0.31            # measured: built 2015 or later (95%: +26% … +36%)
+  renovated: 0.05            # HEURISTIC: renovation is not in the FINN data
+  old_no_renovation: -0.05   # HEURISTIC: built before 1960 and not renovated. The
+                             # data shows old buildings at 0% on average, but that
+                             # mixes renovated and unrenovated ones.
+  # Share of Oslo flats for sale that have each feature (same FINN snapshot).
+  # The bydel average already contains this mix, so a measured effect E is
+  # applied as E x (1 - share) when the flat has the feature and -E x share
+  # when it does not (see scripts/evaluate.py). A key without a share is
+  # applied in full when present and not at all when absent.
+  shares:
+    elevator: 0.49
+    balcony: 0.76
+    ground_floor: 0.20
+    high_floor: 0.21
+    top_floor_view: 0.40
+    parking: 0.37
+    new_build: 0.21
 
   # Size effect: small units sell for more per m2 than large ones. Unlike the
   # adjustments above, no CLI flag is needed: --sqm is already required, so it
@@ -17,16 +40,15 @@ adjustments:
   # Formula: (size_reference_sqm / sqm) ** size_elasticity - 1 (smooth curve,
   # no steps). The neutral size is set PER BYDEL in the `bydels` list below
   # (typical size of the apartments sold there); the value here is only the
-  # fallback for a bydel without one. The elasticity is a heuristic starting
-  # value, NOT calibrated on real data (we have no price x size series) -
-  # correct it with your own comparables. Setting size_elasticity to 0
-  # disables this adjustment without touching the code.
+  # fallback for a bydel without one. The elasticity is measured from FINN
+  # data by scripts/calibrate_finn.py (0.23, 95%: 0.20 … 0.25). Setting
+  # size_elasticity to 0 disables this adjustment without touching the code.
   # Lead for a more rigorous version: SSB table 14737 ("Modell for beregning
   # av boligverdi") publishes a real log(area) coefficient by
   # grunnkrets/type/age - not used here, it would need a grunnkrets -> bydel
   # mapping table, out of scope for V1.
   size_reference_sqm: 65      # fallback "neutral" size (zero adjustment), ~Oslo-wide average
-  size_elasticity: 0.20       # strength of the effect; 0 = disabled
+  size_elasticity: 0.23       # strength of the effect (measured); 0 = disabled
 
 on_plan:
   # All price data in this tool covers RESALE homes. New builds usually sell
